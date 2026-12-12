@@ -907,7 +907,7 @@ const applyPitch=()=>{if(voicePitch)voicePitch.value=VOICES[MODS.voice][1]};
 let modSpot=null,modWarp=null; // saved spot / pending teleport
 const ARM_MULT=[1,1.3,1.6,2],modArm=()=>ARM_MULT[MODS.arm];
 const MOD_MULT=[1,1.5,2,3],MOD_GRAV=[1,0.5,0.2,0],MOD_GRAV_NAME=['Normal','Half','Low','Zero'];
-const modSpd=()=>MOD_MULT[MODS.spd],modJmp=()=>MOD_MULT[MODS.jmp],modGrav=()=>MODS.clip||(MODS.fly&&!renderer.xr.isPresenting)?0:MOD_GRAV[MODS.grv];
+const modSpd=()=>MOD_MULT[MODS.spd],modJmp=()=>MOD_MULT[MODS.jmp],modGrav=()=>ON.has('hover')||ON.has('statue')||MODS.clip||(MODS.fly&&!renderer.xr.isPresenting)?0:MOD_GRAV[MODS.grv];
 const modKey=()=>''+modPage+[...ON].join()+MODS.spd+MODS.jmp+MODS.grv+(MODS.air?1:0)+(MODS.fly?1:0)+MODS.arm+(MODS.plat?1:0)+(MODS.clip?1:0)+(MODS.tp?1:0)+(modSpot?1:0)+MODS.voice+['grap','dash','bounce','trail','fire'].map(k=>+MODS[k]).join('');
 const modAct=k=>{if(k==='prev'||k==='next'){const n=Math.ceil(MOD_ROWS.length/10);modPage=(modPage+(k==='next'?1:n-1))%n;return}if(PACK.has(k)){packToggle(k);return}if(k==='voice'){MODS.voice=(MODS.voice+1)%VOICES.length;applyPitch();return}if(k==='save'){modSpot=P.pos.clone();return}if(k==='go'){if(modSpot)modWarp=modSpot.clone();return}if(typeof MODS[k]==='boolean')MODS[k]=!MODS[k];else MODS[k]=(MODS[k]+1)%4;P.g.armMul=modArm()};
 const modReset=()=>{packReset();MODS.spd=MODS.jmp=MODS.grv=0;MODS.arm=0;MODS.air=MODS.fly=MODS.plat=MODS.clip=MODS.tp=false;modSpot=modWarp=null;MODS.voice=0;MODS.grap=MODS.dash=MODS.bounce=MODS.trail=MODS.fire=false;applyPitch();P.g.armMul=1};
@@ -933,7 +933,7 @@ action('rocket','Rocket jump',()=>{P.vel.y=14});
 action('slam','Ground slam',()=>{P.vel.y=-18});
 action('blink','Blink forward',()=>{P.vel.addScaledVector(flat(),14)});
 action('back','Leap back',()=>{P.vel.addScaledVector(flat(),-9);P.vel.y=5});
-action('home','Respawn',()=>reset());
+action('home','Respawn',()=>{let y=hgt(0,0,60);if(!Number.isFinite(y))y=0;modWarp=V(0,y+(R-BODY_LIFT+0.5)*SIZE,0)});
 const COL={Red:0xff3b30,Orange:0xff9500,Yellow:0xffd60a,Lime:0xa3e635,Green:0x22c55e,Teal:0x14b8a6,Cyan:0x22d3ee,Blue:0x3b82f6,Purple:0x8b5cf6,Pink:0xf472b6,White:0xffffff,Black:0x111111,Gold:0xd4a017,Ice:0xbfe9ff};
 for(const n in COL)pk('t'+n,n+' trail',{group:'trail',trail:COL[n]});
 for(const n in COL)pk('a'+n,n+' orbs',{group:'aura',aura:COL[n]});
@@ -956,7 +956,7 @@ function packScene(){ // apply whichever sky / fog / light mods are on
   scene.background.setHex(sky);scene.fog.color.setHex(sky);scene.fog.near=near;scene.fog.far=far;
   if(light!==null&&!packLight){packLight=new THREE.AmbientLight(0xffffff,1.4);scene.add(packLight)}
   if(packLight){packLight.visible=light!==null;if(light>=0)packLight.color.setHex(light)}}
-function packToggle(id){const o=PACK.get(id);if(o.act){o.act();return}
+function packToggle(id){const o=PACK.get(id);if(o.act){P.jumpT=0.25;P.was=false;P.hist=[];o.act();return}
   if(ON.has(id))ON.delete(id);else{if(o.group)for(const k of ON)if(PACK.get(k).group===o.group)ON.delete(k);ON.add(id)}
   if(id==='monster'){MODS.arm=ON.has(id)?3:0;P.g.armMul=modArm()}
   packScene()}
@@ -2690,6 +2690,7 @@ function stepVR(dt){
       head();const H=_hd.clone();rig.rotation.y+=tn;rig.position.sub(H).applyAxisAngle(_Y,tn).add(H);rig.updateMatrixWorld(true);
       for(let k=0;k<2;k++)if(vrPrev[k])vrPrev[k].applyAxisAngle(_Y,tn)}}
   hmStep();
+  modFun(dt);packStep(dt);monsterStep(dt); // the same mods as PC (these were missing in VR)
   {const g=byHand[1]&&byHand[1].gp,t=!!(MODS.tp&&!menuOpen&&!HM.aim&&g&&g.buttons[0]&&g.buttons[0].pressed);if(t&&!tpPrev)modWarp=modAim();tpPrev=t}
   head();const pb=_hd.clone();pb.y-=0.5*SIZE;
   if(modWarp){const m=modWarp.sub(pb);rig.position.add(m);rig.updateMatrixWorld(true);head();pb.copy(_hd);pb.y-=0.5*SIZE;P.vel.set(0,0,0);P.hist=[];vrPrev[0]=vrPrev[1]=null;modWarp=null}
@@ -2737,7 +2738,7 @@ function stepVR(dt){
   P.was=touching;
   _contacts.length=0;
   {const bp=pb.clone();moveBodyAt(bp,mv.x,mv.y,mv.z,Rs,_contacts);mv.copy(bp).sub(pb)}
-  {const cr=bodyResponse(P.vel,_contacts);
+  {const cr=bodyResponse(P.vel,_contacts);P.gnd=cr.ground;
     if(cr.ground&&!touching){if(cr.impact>4)landSfx(cr.impact);const f=Math.max(0,1-5*dt);P.vel.x*=f;P.vel.z*=f;
       if(cr.gy>0.7&&P.vel.length()<1.5)P.vel.set(0,0,0)}}
   const pn=pb.clone().add(mv);
