@@ -2300,33 +2300,39 @@ function platPush(pos,r,out){let hit=false;
   MapCol.near=(x,y,z,r)=>{tmp.x=x;tmp.y=y;tmp.z=z;return platPush(tmp,r,null)||near(x,y,z,r)}}
 
 // ---------- hand menu (VR): right A shows/hides it on your left hand, tap a row with your right hand ----------
-const HM={on:false,aPrev:false,down:false,key:'',mesh:null,c:null,tex:null};
+const HM={on:false,aPrev:false,trig:false,aim:false,hover:-1,laser:null,key:'',mesh:null,c:null,tex:null};
 const HM_W=0.2,HM_CW=384,HM_TOP=64,HM_ROW=48,HM_N=MOD_ROWS.length+1,HM_CH=HM_TOP+HM_N*HM_ROW+8,HM_H=HM_W*HM_CH/HM_CW,_hmTip=V();
 function hmMake(){
   HM.c=document.createElement('canvas');HM.c.width=HM_CW;HM.c.height=HM_CH;HM.tex=new THREE.CanvasTexture(HM.c);HM.tex.colorSpace=THREE.SRGBColorSpace;
   HM.mesh=new THREE.Mesh(new THREE.PlaneGeometry(HM_W,HM_H),new THREE.MeshBasicMaterial({map:HM.tex,side:THREE.DoubleSide,toneMapped:false}));
   HM.mesh.position.set(0.02,0.19,-0.03);HM.mesh.rotation.x=-0.7}
 function hmDraw(){
-  const key=modKey();if(key===HM.key)return;HM.key=key;const x=HM.c.getContext('2d');
+  const key=modKey()+HM.hover;if(key===HM.key)return;HM.key=key;const x=HM.c.getContext('2d');
   x.fillStyle='#4c1d95';x.fillRect(0,0,HM_CW,HM_CH);x.textAlign='center';x.textBaseline='middle';
   x.fillStyle='#fff';x.font='bold 34px sans-serif';x.fillText('WEB TAG mods',HM_CW/2,HM_TOP/2);
   x.font='bold 26px sans-serif';
   for(let i=0;i<HM_N;i++){const r=MOD_ROWS[i],y=HM_TOP+i*HM_ROW,on=r&&r[3]();
     x.fillStyle=on?'#3ecf6a':r?'#1c1c24':'#b45309';x.fillRect(12,y+4,HM_CW-24,HM_ROW-8);
-    x.fillStyle=on?'#000':'#fff';x.fillText(r?r[1]+': '+r[2]():'Reset mods',HM_CW/2,y+HM_ROW/2)}
+    x.fillStyle=on?'#000':'#fff';x.fillText(r?r[1]+': '+r[2]():'Reset mods',HM_CW/2,y+HM_ROW/2);
+    if(i===HM.hover){x.strokeStyle='#fff';x.lineWidth=4;x.strokeRect(12,y+4,HM_CW-24,HM_ROW-8)}}
   HM.tex.needsUpdate=true}
-function hmHide(){if(HM.mesh)HM.mesh.visible=false}
+function hmHide(){HM.aim=false;HM.hover=-1;if(HM.mesh)HM.mesh.visible=false;if(HM.laser)HM.laser.visible=false}
 function hmStep(){
   const R_=byHand[1],L=byHand[0],a=!!(R_&&R_.gp&&R_.gp.buttons[4]&&R_.gp.buttons[4].pressed);
   if(a&&!HM.aPrev)HM.on=!HM.on;HM.aPrev=a;
   if(!HM.on||!L||menuOpen){hmHide();return}
   if(!HM.mesh)hmMake();if(HM.mesh.parent!==L.grip)L.grip.add(HM.mesh);HM.mesh.visible=true;hmDraw();
-  if(!R_)return;HM.mesh.updateWorldMatrix(true,false);R_.grip.getWorldPosition(_hmTip);HM.mesh.worldToLocal(_hmTip);
-  const inside=Math.abs(_hmTip.x)<HM_W/2&&Math.abs(_hmTip.y)<HM_H/2,z=Math.abs(_hmTip.z);
-  if(HM.down){if(!inside||z>0.05)HM.down=false;return} // pull back before the next tap
-  if(!inside||z>0.025)return;HM.down=true;
-  const i=Math.floor(((HM_H/2-_hmTip.y)/HM_H*HM_CH-HM_TOP)/HM_ROW);
-  if(i<0||i>=HM_N)return;if(i<MOD_ROWS.length)modAct(MOD_ROWS[i][0]);else modReset();buzz()}
+  // same laser + trigger as the main menu and the camera
+  const tr=!!(R_&&R_.gp&&R_.gp.buttons[0]&&R_.gp.buttons[0].pressed),press=tr&&!HM.trig;HM.trig=tr;
+  const c=R_&&ctrls[grips.indexOf(R_.grip)];if(!c){HM.aim=false;return}
+  if(!HM.laser){HM.laser=new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(),V(0,0,-1)]),new THREE.LineBasicMaterial({color:0xffd54a,fog:false}))}
+  if(HM.laser.parent!==c)c.add(HM.laser);
+  HM.mesh.updateWorldMatrix(true,false);c.updateMatrixWorld(true);_mo.setFromMatrixPosition(c.matrixWorld);_md.set(0,0,-1).transformDirection(c.matrixWorld);_rc.set(_mo,_md);
+  const h=_rc.intersectObject(HM.mesh,false)[0];HM.aim=!!h;HM.hover=-1;HM.laser.visible=true;HM.laser.scale.z=(h?h.distance:2.5*rig.scale.x)/rig.scale.x;
+  if(!h)return;
+  const i=Math.floor(((HM_H/2-HM.mesh.worldToLocal(h.point.clone()).y)/HM_H*HM_CH-HM_TOP)/HM_ROW);
+  if(i<0||i>=HM_N)return;HM.hover=i;
+  if(press){if(i<MOD_ROWS.length)modAct(MOD_ROWS[i][0]);else modReset();pulse(R_.gp)}}
 
 // teleport: where the camera is looking
 let tpPrev=false;const _tpDir=V();
@@ -2557,7 +2563,7 @@ function stepVR(dt){
       head();const H=_hd.clone();rig.rotation.y+=tn;rig.position.sub(H).applyAxisAngle(_Y,tn).add(H);rig.updateMatrixWorld(true);
       for(let k=0;k<2;k++)if(vrPrev[k])vrPrev[k].applyAxisAngle(_Y,tn)}}
   hmStep();
-  {const g=byHand[1]&&byHand[1].gp,t=!!(MODS.tp&&!menuOpen&&g&&g.buttons[0]&&g.buttons[0].pressed);if(t&&!tpPrev)modWarp=modAim();tpPrev=t}
+  {const g=byHand[1]&&byHand[1].gp,t=!!(MODS.tp&&!menuOpen&&!HM.aim&&g&&g.buttons[0]&&g.buttons[0].pressed);if(t&&!tpPrev)modWarp=modAim();tpPrev=t}
   head();const pb=_hd.clone();pb.y-=0.5*SIZE;
   if(modWarp){const m=modWarp.sub(pb);rig.position.add(m);rig.updateMatrixWorld(true);head();pb.copy(_hd);pb.y-=0.5*SIZE;P.vel.set(0,0,0);P.hist=[];vrPrev[0]=vrPrev[1]=null;modWarp=null}
   if(vrInit){rig.position.y+=hgt(pb.x,pb.z)+Rs-BODY_LIFT*SIZE-pb.y;vrInit=false;rig.updateMatrixWorld(true);head();pb.copy(_hd);pb.y-=0.5*SIZE}
