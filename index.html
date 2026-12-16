@@ -1,64 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><script>
-/* Web Tag load-error popup: shows a message if anything fails while the game is loading */
-(function(){
-  var box=null;
-  function isLoading(){return !document.body||document.body.classList.contains('loading')}
-  function build(){
-    if(box)return box;
-    box=document.createElement('div');
-    box.style.cssText='position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;background:#7a0000;color:#fff;font:14px/1.35 system-ui,sans-serif;padding:12px 14px;border-radius:10px;box-shadow:0 4px 20px #000a;max-height:70vh;overflow:auto;white-space:pre-wrap;word-break:break-word';
-    var b=document.createElement('button');b.textContent='Close';
-    b.style.cssText='float:right;margin-left:10px;padding:4px 10px;border:0;border-radius:6px;background:#fff;color:#7a0000;font-weight:bold';
-    b.onclick=function(){box.style.display='none'};
-    var t=document.createElement('div');t.id='wtErrText';
-    box.appendChild(b);box.appendChild(t);
-    document.body.appendChild(box);
-    return box;
-  }
-  function show(title,detail){
-    if(!isLoading())return; /* only during loading, so in-game hiccups never pop up */
-    var go=function(){
-      var bx=build();bx.style.display='block';
-      var t=document.getElementById('wtErrText');
-      t.textContent=(t.textContent?t.textContent+'\n\n':'')+title+(detail?'\n'+detail:'');
-    };
-    if(document.body)go();else document.addEventListener('DOMContentLoaded',go);
-  }
-  window.addEventListener('error',function(e){
-    var t=e.target;
-    if(t&&t!==window&&(t.src||t.href)){
-      var u=t.src||t.href;
-      if(/fonts\.(googleapis|gstatic)\.com/.test(u))return; /* font CDN is optional */
-      show('A file failed to load:',u);return;
-    }
-    show('Error: '+(e.message||'unknown'),(e.filename||'')+(e.lineno?(':'+e.lineno):''));
-  },true);
-  window.addEventListener('unhandledrejection',function(e){
-    var r=e.reason;
-    show('Error: '+((r&&r.message)||r||'unknown'),((r&&r.stack)||'').slice(0,300));
-  });
-  /* watchdog: if still on the loading screen after 20s, test what is reachable and report it */
-  setTimeout(async function(){
-    if(!isLoading())return;
-    var out=['Still loading after 20 seconds. Checks:'];
-    var files=['Empty_Rolling_Plain.glb','Playermodel.glb'];
-    for(var i=0;i<files.length;i++){
-      try{var r=await fetch(files[i],{method:'HEAD',cache:'no-store'});out.push(files[i]+': '+(r.ok?'OK':'HTTP '+r.status))}
-      catch(err){out.push(files[i]+': could not fetch')}
-    }
-    var cdns=['https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js','https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.3/build/index.module.js'];
-    for(var j=0;j<cdns.length;j++){
-      try{await fetch(cdns[j],{mode:'no-cors',cache:'no-store'});out.push('CDN '+cdns[j].split('/npm/')[1].split('/')[0]+': reachable')}
-      catch(err){out.push('CDN '+cdns[j].split('/npm/')[1].split('/')[0]+': BLOCKED or failed')}
-    }
-    out.push('PeerJS: '+(window.Peer?'loaded':'not loaded'));
-    out.push('Supabase: '+(window.supabase?'loaded':'not loaded'));
-    show(out.join('\n'),'');
-  },20000);
-})();
-</script>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<html lang="en"><head><meta charset="utf-8"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#000000">
 <title>Web Tag</title>
@@ -153,7 +94,7 @@ import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 
 // Load the Web Tag font before drawing canvas-based UI text.
-try { await Promise.race([Promise.all([document.fonts.load('16px "Press Start 2P"'),document.fonts.load('16px Pixelify'),document.fonts.load('16px WebTag')]),new Promise(r=>setTimeout(r,4000))]); } catch (fontError) { console.warn('Web Tag font failed to load; using fallback font.', fontError); }
+try { await document.fonts.load('16px "Press Start 2P"'); await document.fonts.load('16px Pixelify'); await document.fonts.load('16px WebTag'); } catch (fontError) { console.warn('Web Tag font failed to load; using fallback font.', fontError); }
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {VRButton} from 'three/addons/webxr/VRButton.js';
 
@@ -360,6 +301,350 @@ function handNormal(x,y,z,r,out){_hn.length=0;_hnp.x=x;_hnp.y=y;_hnp.z=z;MapCol.
 // This avoids relying on a heightfield sampled from the old map model.
 scene.add(mapGltf.scene);
 mapGltf.scene.updateMatrixWorld(true);
+
+// ---------- WINTER: white snowy ground + falling snow (set WINTER.ON=false to turn it all off after the holidays) ----------
+// SNOW_LO / SNOW_HI = the darkest / brightest snow colour (linear RGB). The material named exactly "Grass" in Empty_Rolling_Plain.glb keeps its pixel pattern:
+// every grass pixel's brightness is remapped between these two, so it is the same pixely grass, just white. Make SNOW_LO darker for more contrast.
+// FLAKES = how many snowflakes exist at once (they all live on the GPU, so 1400 is very cheap; lower it for weak Quests).
+// BOX / HEIGHT = size of the snowy area that follows you around, SIZE = flake size (m), FALL = fall speed (m/s).
+const WINTER={ON:true,SNOW_LO:[0.50,0.60,0.78],SNOW_HI:[0.94,0.96,1.0],FLAKES:1400,BOX:36,HEIGHT:22,SIZE:0.06,FALL:1.15};
+let snowU=null;
+if(WINTER.ON){
+  mapGltf.scene.traverse(o=>{
+    if(!o.isMesh)return;
+    (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{
+      if(m&&m.name==='Grass'&&m.map){
+        m.color.set(0xffffff);
+        m.onBeforeCompile=sh=>{
+          sh.uniforms.uSnowLo={value:new THREE.Vector3(...WINTER.SNOW_LO)};sh.uniforms.uSnowHi={value:new THREE.Vector3(...WINTER.SNOW_HI)};
+          sh.fragmentShader=sh.fragmentShader.replace('void main() {','uniform vec3 uSnowLo;uniform vec3 uSnowHi;\nvoid main() {')
+            .replace('#include <map_fragment>',`
+              vec4 sampledDiffuseColor=texture2D(map,vMapUv);
+              float gLum=dot(sampledDiffuseColor.rgb,vec3(0.2126,0.7152,0.0722));
+              float gk=clamp((gLum-0.15)/0.075,0.0,1.0); // the grass pixels' brightness range, stretched to 0..1
+              diffuseColor.rgb*=mix(uSnowLo,uSnowHi,gk);`);
+        };
+        m.customProgramCacheKey=()=>'snowGrass';
+        m.needsUpdate=true;
+      }
+    });
+  });
+  const N=WINTER.FLAKES,quad=new THREE.PlaneGeometry(1,1),g=new THREE.InstancedBufferGeometry();
+  g.index=quad.index;g.setAttribute('position',quad.attributes.position);g.setAttribute('uv',quad.attributes.uv);
+  const seed=new Float32Array(N*4);for(let i=0;i<seed.length;i++)seed[i]=Math.random();
+  g.setAttribute('aSeed',new THREE.InstancedBufferAttribute(seed,4));g.instanceCount=N;
+  snowU={uTime:{value:0},uCam:{value:V()},uBox:{value:V(WINTER.BOX,WINTER.HEIGHT,WINTER.BOX)},uSize:{value:WINTER.SIZE},uFall:{value:WINTER.FALL}};
+  const mat=new THREE.ShaderMaterial({
+    uniforms:snowU,transparent:true,depthWrite:false,
+    vertexShader:`
+      uniform float uTime,uSize,uFall;uniform vec3 uCam,uBox;
+      attribute vec4 aSeed;varying vec2 vUv;varying float vA;
+      void main(){
+        vUv=uv;
+        vec3 b=aSeed.xyz*uBox;
+        b.y-=uTime*uFall*(0.6+0.8*aSeed.w);
+        b.x+=sin(uTime*0.7+aSeed.w*40.0)*0.6;
+        b.z+=cos(uTime*0.5+aSeed.x*40.0)*0.6;
+        vec3 p=mod(b-uCam+uBox*0.5,uBox)-uBox*0.5;
+        vec4 mv=viewMatrix*vec4(uCam+p,1.0);
+        mv.xy+=position.xy*uSize*(0.6+0.8*aSeed.z);
+        vA=(1.0-smoothstep(0.7,1.0,length(p.xz)/(uBox.x*0.5)))*(1.0-smoothstep(0.8,1.0,abs(p.y)/(uBox.y*0.5)));
+        gl_Position=projectionMatrix*mv;
+      }`,
+    fragmentShader:`
+      varying vec2 vUv;varying float vA;
+      void main(){
+        float d=length(vUv-0.5)*2.0;
+        float a=(1.0-smoothstep(0.55,1.0,d))*vA*0.9;
+        if(a<0.02)discard;
+        gl_FragColor=vec4(1.0,1.0,1.0,a);
+      }`
+  });
+  const snow=new THREE.Mesh(g,mat);
+  snow.frustumCulled=false;snow.renderOrder=5;snow.raycast=()=>{};snow.userData.noMocap=true; // never hit by rays, never exported in mocap takes
+  scene.add(snow);
+}
+const _snowP=V();
+function snowTick(tm){if(!snowU)return;cam.getWorldPosition(_snowP);snowU.uTime.value=tm;snowU.uCam.value.copy(_snowP)}
+
+// Snow can only be scooped from the map material named "Grass": true when (x,y,z) is within r metres of one of its triangles.
+let grassTris=null;const _gP=V(),_gQ=V();
+function grassNear(x,y,z,r){
+  if(!grassTris){ // built on the first scoop
+    grassTris=new Map();mapGltf.scene.updateMatrixWorld(true);
+    mapGltf.scene.traverse(o=>{
+      if(!o.isMesh)return;
+      const mats=Array.isArray(o.material)?o.material:[o.material],p=o.geometry.attributes.position,ix=o.geometry.index,n=ix?ix.count:p.count;
+      const groups=Array.isArray(o.material)?o.geometry.groups:[{start:0,count:n,materialIndex:0}];
+      for(const gr of groups){
+        if(!mats[gr.materialIndex]||mats[gr.materialIndex].name!=='Grass')continue;
+        for(let i=gr.start;i+2<Math.min(gr.start+gr.count,n);i+=3){
+          const c=j=>V().fromBufferAttribute(p,ix?ix.getX(j):j).applyMatrix4(o.matrixWorld);
+          const t=new THREE.Triangle(c(i),c(i+1),c(i+2)),x=[t.a.x,t.b.x,t.c.x],z=[t.a.z,t.b.z,t.c.z];
+          for(let gx=Math.floor(Math.min(...x)/2);gx<=Math.floor(Math.max(...x)/2);gx++)for(let gz=Math.floor(Math.min(...z)/2);gz<=Math.floor(Math.max(...z)/2);gz++){
+            const k=gx+','+gz;if(!grassTris.has(k))grassTris.set(k,[]);grassTris.get(k).push(t);
+          }
+        }
+      }
+    });
+  }
+  _gP.set(x,y,z);
+  for(let gx=Math.floor((x-r)/2);gx<=Math.floor((x+r)/2);gx++)for(let gz=Math.floor((z-r)/2);gz<=Math.floor((z+r)/2);gz++){
+    if((grassTris.get(gx+','+gz)||[]).some(t=>t.closestPointToPoint(_gP,_gQ).distanceToSquared(_gP)<=r*r))return true;
+  }
+  return false;
+}
+// ---------- SNOWBALLS (visual only: they never tag anyone) ----------
+// VR: squeeze the GRIP of a hand that is touching the ground to scoop a snowball, let go of the grip to throw it.   PC: press F near the ground to scoop, F again to throw.
+// POOL = snowballs that exist in the lobby view at once (20 = 2 per player in a full lobby of 10). When they are all used, the OLDEST FLYING one is recycled.
+// A snowball that someone is holding is NEVER recycled. Each player can hold one per hand (2 max). COOL = seconds before that hand can scoop again.
+// HIT_R = how big a player is for snowballs (m), KNOCK = the small shove (m/s) you get when ANOTHER player's snowball hits you (0 = no shove), CHUNKS = pieces a snowball breaks into.
+// A snowball hit never tags anyone, it only pops, makes a sound and shoves a little.
+// THROW = hand speed multiplier, MAXV = max throw speed (m/s), LIFE = seconds before a stray snowball vanishes, REACH = how close (m) the hand must be to the ground to scoop.
+const SNOWBALLS={ON:true,POOL:20,R:0.085,THROW:1.25,MAXV:18,COOL:0.35,LIFE:8,REACH:0.28,HIT_R:0.7,KNOCK:3.5,CHUNKS:12};
+const sbPool=[],sbHold=[null,null],sbHist=[[],[]],sbCool=[0,0],sbPrevGrip=[false,false],sbPC={ball:null};let sbPCcool=0;
+const _sbA=V(),_sbB=V(),_sbV=V(),_sbR=V(),_sbRA=V(),_sbRV=V(),_sbUp=V(0,1,0);
+if(WINTER.ON&&SNOWBALLS.ON){
+  const geo=new THREE.SphereGeometry(SNOWBALLS.R,10,8),mat=new THREE.MeshLambertMaterial({color:0xf4f8ff});
+  for(let i=0;i<SNOWBALLS.POOL;i++){
+    const m=new THREE.Mesh(geo,mat);m.visible=false;m.raycast=()=>{};m.userData.noMocap=true;scene.add(m);
+    sbPool.push({m,st:0,v:V(),born:0,t:0,pop:0}); // st: 0 free, 1 held (never recycled), 2 flying, 3 popping
+  }
+}
+function sbAlloc(){ // free ball first, then a popping one, then the oldest FLYING one. Held balls (st 1) are never returned.
+  let free=null,pop=null,old=null;
+  for(const b of sbPool){
+    if(b.st===0){free=b;break}
+    if(b.st===3&&!pop)pop=b;
+    else if(b.st===2&&(!old||b.born<old.born))old=b;
+  }
+  return free||pop||old; // null only if every ball is being held
+}
+function sbLaunch(b,pos,vel,owner=null){b.owner=owner;b.st=2;b.born=performance.now();b.t=0;b.m.position.copy(pos);b.v.copy(vel);b.m.scale.setScalar(1);b.m.visible=true}
+// breaking apart: the ball bursts into solid snow pieces that tumble, bounce off the ground and walls, settle, then sink into the snow (they do not shrink).
+// Every break plays a crunch + thud + little scattering ticks (quieter the further away it is). Hits on players break harder and louder.
+const SB_CH=SNOWBALLS.POOL*SNOWBALLS.CHUNKS*2,sbCh={m:null,p:new Float32Array(SB_CH*3),v:new Float32Array(SB_CH*3),r:new Float32Array(SB_CH*3),sp:new Float32Array(SB_CH*3),sz:new Float32Array(SB_CH),life:new Float32Array(SB_CH),rest:new Uint8Array(SB_CH),hid:new Uint8Array(SB_CH),n:0,next:0,tick:0},_sbO=new THREE.Object3D();
+if(WINTER.ON&&SNOWBALLS.ON){
+  const im=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.035,0),new THREE.MeshLambertMaterial({color:0xf4f8ff}),SB_CH);
+  im.frustumCulled=false;im.raycast=()=>{};im.userData.noMocap=true;im.count=0;scene.add(im);sbCh.m=im;
+  for(let j=0;j<SB_CH;j++)sbCh.hid[j]=1;
+}
+function sbBurst(pos,dir,power=1){
+  if(!sbCh.m)return;
+  const d=_sbRV.copy(dir);if(d.lengthSq()>1e-6)d.normalize();
+  const n=Math.round(SNOWBALLS.CHUNKS*power),sc=1+(power-1)*0.6;
+  for(let i=0;i<n;i++){
+    const j=sbCh.next,o=j*3;sbCh.next=(sbCh.next+1)%SB_CH;
+    sbCh.p[o]=pos.x;sbCh.p[o+1]=pos.y;sbCh.p[o+2]=pos.z;
+    sbCh.v[o]=(-d.x*1.8+(Math.random()-0.5)*5)*sc;sbCh.v[o+1]=(-d.y*0.8+1.5+Math.random()*3)*sc;sbCh.v[o+2]=(-d.z*1.8+(Math.random()-0.5)*5)*sc;
+    sbCh.r[o]=Math.random()*6.28;sbCh.r[o+1]=Math.random()*6.28;sbCh.r[o+2]=Math.random()*6.28;
+    sbCh.sp[o]=(Math.random()-0.5)*18;sbCh.sp[o+1]=(Math.random()-0.5)*18;sbCh.sp[o+2]=(Math.random()-0.5)*18;
+    sbCh.sz[j]=0.6+Math.random()*1.1;sbCh.life[j]=1.6+Math.random()*1.1;sbCh.rest[j]=0;sbCh.hid[j]=0;
+  }
+  sbCh.n=SB_CH;
+}
+function sfxTick(vol){ // a tiny piece of snow landing
+  if(!sfxOK()||vol<0.02)return;const t=audioCtx.currentTime;
+  sfxNoise(t,0.03,'lowpass',800,300,0.04*vol,0.5);
+}
+function sbChunksTick(dt){
+  if(!sbCh.m||!sbCh.n)return;
+  let live=0,ticks=0;const C=sbCh,P_=C.p,V_=C.v;
+  sbCh.tick=Math.max(0,sbCh.tick-dt);
+  for(let j=0;j<SB_CH;j++){
+    if(C.life[j]<=0){if(!C.hid[j]){C.hid[j]=1;_sbO.position.set(0,-9999,0);_sbO.scale.setScalar(0);_sbO.rotation.set(0,0,0);_sbO.updateMatrix();C.m.setMatrixAt(j,_sbO.matrix)}continue}
+    C.life[j]-=dt;live++;const o=j*3;
+    if(!C.rest[j]){
+      const px=P_[o],py=P_[o+1],pz=P_[o+2];
+      V_[o+1]-=9.8*dt;
+      const nx=px+V_[o]*dt,ny=py+V_[o+1]*dt,nz=pz+V_[o+2]*dt;
+      if(MapCol.blocked(px,py,pz,nx,ny,nz)){
+        if(MapCol.blocked(px,py,pz,px,ny,pz)){ // ground (or ceiling)
+          if(V_[o+1]<0){
+            const hard=-V_[o+1];V_[o+1]*=-0.35;V_[o]*=0.6;V_[o+2]*=0.6;
+            C.sp[o]*=0.5;C.sp[o+1]*=0.5;C.sp[o+2]*=0.5;
+            if(hard<1.2){C.rest[j]=1;V_[o]=V_[o+1]=V_[o+2]=0}
+            else if(hard>2&&ticks<2&&C.tick<=0){ticks++;C.tick=0.05;sfxTick(distGain(_sbC.set(px,py,pz)))}
+          }else V_[o+1]*=-0.3;
+        }else{V_[o]*=-0.4;V_[o+2]*=-0.4} // wall: bounce back off it
+      }else{P_[o]=nx;P_[o+1]=ny;P_[o+2]=nz}
+      C.r[o]+=C.sp[o]*dt;C.r[o+1]+=C.sp[o+1]*dt;C.r[o+2]+=C.sp[o+2]*dt;
+    }
+    const fade=Math.min(1,C.life[j]/0.3); // last 0.3 s: the piece sinks into the snow
+    _sbO.position.set(P_[o],P_[o+1]-(1-fade)*0.05,P_[o+2]);_sbO.rotation.set(C.r[o],C.r[o+1],C.r[o+2]);_sbO.scale.setScalar(C.sz[j]);_sbO.updateMatrix();C.m.setMatrixAt(j,_sbO.matrix);
+  }
+  C.m.count=SB_CH;C.m.instanceMatrix.needsUpdate=true;
+  if(!live){C.n=0;C.m.count=0}
+}
+function sfxSplat(vol,hard){ // snow break: one soft, muffled "pff"
+  if(!sfxOK()||vol<0.02)return;const t=audioCtx.currentTime,pr=0.9+Math.random()*0.2,hv=hard?1.25:1;
+  sfxNoise(t,0.11,'lowpass',900*pr,220,0.22*vol*hv,0.5);
+}
+function sfxHitMark(vol=1){if(!sfxOK())return;const t=audioCtx.currentTime;sfxTone(t,'triangle',1100,1100,0.07,0.28*vol);sfxTone(t+0.07,'triangle',1650,1650,0.1,0.28*vol)} // your snowball got someone
+let sbFlashEl=null,sbFlashT=0;
+function sbHitFlash(){ // white flash on your screen when someone else's snowball hits you
+  try{if(!sbFlashEl){sbFlashEl=document.createElement('div');sbFlashEl.style.cssText='position:fixed;inset:0;z-index:50;pointer-events:none;background:#fff;opacity:0;transition:opacity .35s ease-out';document.body.appendChild(sbFlashEl)}
+  sbFlashEl.style.transition='none';sbFlashEl.style.opacity='0.45';void sbFlashEl.offsetWidth;sbFlashEl.style.transition='opacity .35s ease-out';sbFlashEl.style.opacity='0'}catch(e){}
+}
+function sbPop(b,pos,dir,loud=1,power=1){
+  sbBurst(pos,dir,power);sfxSplat(loud*distGain(pos),power>1);
+  if(b.owner===null){ // my ball: tell everyone where it broke so they see and hear it too
+    try{const q=n=>Math.round(n*1000)/1000,d=_sbRV.copy(dir);if(d.lengthSq()>1e-6)d.normalize();netSend({t:'sbp',p:[q(pos.x),q(pos.y),q(pos.z)],d:[q(d.x),q(d.y),q(d.z)],w:power>1?1:0})}catch(e){}
+  }
+  b.st=0;b.m.visible=false;
+}
+function sbSegHit(ax,ay,az,bx,by,bz,cx,cy,cz,r){ // did the path a->b pass within r of centre c?
+  const dx=bx-ax,dy=by-ay,dz=bz-az,l2=dx*dx+dy*dy+dz*dz;
+  let u=l2>1e-9?((cx-ax)*dx+(cy-ay)*dy+(cz-az)*dz)/l2:0;u=u<0?0:u>1?1:u;
+  const px=ax+dx*u-cx,py=ay+dy*u-cy,pz=az+dz*u-cz;return px*px+py*py+pz*pz<r*r;
+}
+const _sbC=V();
+function sbHitPlayers(b,prev){ // balls break on players. Another player's ball that hits YOU shoves you; a ball of yours that hits someone gives a hit sound.
+  const m=b.m.position,R=SNOWBALLS.HIT_R;
+  if(b.owner!==null){ // thrown by someone else (our own balls never hit us)
+    const c=P.g.group.position;_sbC.set(c.x,c.y+0.15,c.z);
+    if(sbSegHit(prev.x,prev.y,prev.z,m.x,m.y,m.z,_sbC.x,_sbC.y,_sbC.z,R)){
+      const k=SNOWBALLS.KNOCK;if(k>0){_sbV.copy(b.v);_sbV.y=0;if(_sbV.lengthSq()>1e-6)_sbV.normalize();P.vel.x+=_sbV.x*k;P.vel.z+=_sbV.z*k;P.vel.y+=1.2}
+      try{for(let h=0;h<2;h++){const bh=byHand[h],pa=bh&&bh.gp&&bh.gp.hapticActuators&&bh.gp.hapticActuators[0];if(pa&&pa.pulse)pa.pulse(0.6,80)}}catch(e){}
+      if(sfxOK())sfxThump(0.6,1.3);
+      sbHitFlash();
+      sbPop(b,m,b.v,1,1.7);return true;
+    }
+  }
+  for(const [id,r] of remotes){
+    if(b.owner===id&&b.t<0.35)continue; // a ball just thrown by this player can't hit them
+    const c=r.g.group.position;_sbC.set(c.x,c.y+0.15,c.z);
+    if(sbSegHit(prev.x,prev.y,prev.z,m.x,m.y,m.z,_sbC.x,_sbC.y,_sbC.z,R)){
+      if(b.owner!==null){b.st=0;b.m.visible=false;return true} // another player's ball on someone else: their message shows the break
+      sfxHitMark(1); // you hit them
+      sbPop(b,m,b.v,1,1.7);return true;
+    }
+  }
+  return false;
+}
+function sbGrab(){const b=sbAlloc();if(!b)return null;b.st=1;b.v.set(0,0,0);b.m.scale.setScalar(1);b.m.visible=true;return b}
+function sbThrowNow(b,vel){ // launch a held ball and tell the other players (they simulate their own copy)
+  if(vel.length()>SNOWBALLS.MAXV)vel.setLength(SNOWBALLS.MAXV);
+  const q=n=>Math.round(n*1000)/1000,p=b.m.position;
+  sbLaunch(b,p,vel,null);
+  try{netSend({t:'sb',p:[q(p.x),q(p.y),q(p.z)],v:[q(vel.x),q(vel.y),q(vel.z)]})}catch(e){}
+}
+function sbDrop(k){const b=sbHold[k];sbHold[k]=null;if(b)sbLaunch(b,b.m.position,_sbV.set(0,0,0),null)}
+function sbCamBusy(k,pos){ // don't scoop while the hand is working the in-game camera
+  try{const bh=byHand[k];if(hs.some(h=>h.grip===bh.grip&&h.hold))return true;
+    if(cm.visible){cm.getWorldPosition(_sbB);if(pos.distanceTo(_sbB)<0.6)return true}}catch(e){}
+  return false;
+}
+const _sbL=V();
+function sbHandPos(k,out,fallback){ // where the ball sits: in the avatar's palm (a bit past the wrist, along the arm), not on the controller/wrist
+  try{const r=P.g.rig,wr=r.wrist[k],lo=r.lower[k];wr.getWorldPosition(out);lo.getWorldPosition(_sbL);_sbL.subVectors(out,_sbL).normalize();return out.addScaledVector(_sbL,0.11*SIZE)}
+  catch(e){return out.copy(fallback)}
+}
+function sbHandVel(k,now,pos,out){ // hand velocity from the last ~0.12 s of positions
+  const h=sbHist[k];h.push({t:now,x:pos.x,y:pos.y,z:pos.z});
+  while(h.length>1&&now-h[0].t>0.12)h.shift();
+  const a=h[0],dt=now-a.t;if(h.length<2||dt<0.02)return out.set(0,0,0);
+  return out.set((pos.x-a.x)/dt,(pos.y-a.y)/dt,(pos.z-a.z)/dt);
+}
+function snowballTick(dt){
+  if(!sbPool.length)return;
+  const now=performance.now()/1000,xr=renderer.xr.isPresenting;
+  sbCool[0]=Math.max(0,sbCool[0]-dt);sbCool[1]=Math.max(0,sbCool[1]-dt);sbPCcool=Math.max(0,sbPCcool-dt);
+  if(xr){
+    for(let k=0;k<2;k++){
+      const bh=byHand[k];
+      if(!bh){if(sbHold[k])sbDrop(k);sbHist[k].length=0;sbPrevGrip[k]=false;continue}
+      bh.grip.getWorldPosition(_sbA);
+      const gp=bh.gp,g=!!(gp&&gp.buttons&&gp.buttons[1]&&gp.buttons[1].pressed);
+      sbHandVel(k,now,_sbA,_sbV);
+      const b=sbHold[k];
+      if(b){
+        sbHandPos(k,b.m.position,_sbA);
+        if(!g){ // grip released: throw it with the hand's speed
+          sbHold[k]=null;sbCool[k]=SNOWBALLS.COOL;
+          sbThrowNow(b,_sbV.multiplyScalar(SNOWBALLS.THROW));
+        }
+      }else if(g&&!sbPrevGrip[k]&&sbCool[k]<=0&&!menuOpen&&grassNear(_sbA.x,_sbA.y,_sbA.z,SNOWBALLS.REACH)&&!sbCamBusy(k,_sbA)){
+        const nb=sbGrab();
+        if(nb){sbHold[k]=nb;sbHandPos(k,nb.m.position,_sbA);try{const pa=gp.hapticActuators&&gp.hapticActuators[0];if(pa&&pa.pulse)pa.pulse(0.4,40)}catch(e){}}
+      }
+      sbPrevGrip[k]=g;
+    }
+  }else{
+    for(let k=0;k<2;k++){if(sbHold[k])sbDrop(k);sbHist[k].length=0;sbPrevGrip[k]=false}
+    if(sbPC.ball){ // PC: the held ball floats in front of you, to the right
+      cam.getWorldPosition(_sbA);cam.getWorldDirection(_sbV);_sbR.crossVectors(_sbV,_sbUp).normalize();
+      sbPC.ball.m.position.copy(_sbA).addScaledVector(_sbV,0.55).addScaledVector(_sbR,0.3);sbPC.ball.m.position.y-=0.28;
+    }
+  }
+  for(const b of sbPool){
+    if(b.st!==2)continue;
+    const m=b.m.position;_sbB.copy(m);
+    b.v.y-=9.8*dt;m.addScaledVector(b.v,dt);b.t+=dt;
+    if(b.t>SNOWBALLS.LIFE||m.y<MapCol.lowY()-20){b.st=0;b.m.visible=false;continue}
+    if(MapCol.blocked(_sbB.x,_sbB.y,_sbB.z,m.x,m.y,m.z)){m.copy(_sbB);if(b.owner!==null){b.st=0;b.m.visible=false}else sbPop(b,m,b.v,1);continue} // someone else's ball: its break effect comes from their message
+    sbHitPlayers(b,_sbB);
+  }
+  { // tell everyone whether a ball is in each of my hands (resent every 3 s so people who just joined see it)
+    const hn=xr?[!!sbHold[0],!!sbHold[1]]:[false,!!sbPC.ball];
+    sbHT+=dt;
+    if(hn[0]!==sbHS[0]||hn[1]!==sbHS[1]||((hn[0]||hn[1])&&sbHT>3)){sbHS=hn;sbHT=0;try{netSend({t:'sbh',h:[hn[0]?1:0,hn[1]?1:0]})}catch(e){}}
+  }
+  try{sbRemoteHeld(performance.now())}catch(e){}
+  sbChunksTick(dt);
+}
+addEventListener('keydown',e=>{ // PC: F scoops a snowball when you are near the ground, F again throws it where you look
+  if(e.code!=='KeyF'||e.repeat||!sbPool.length||renderer.xr.isPresenting||!locked)return;
+  if(e.target&&(e.target.tagName==='INPUT'||e.target.isContentEditable))return;
+  if(sbPC.ball){
+    const b=sbPC.ball;sbPC.ball=null;sbPCcool=SNOWBALLS.COOL;
+    cam.getWorldDirection(_sbV);_sbV.y+=0.15;_sbV.normalize().multiplyScalar(14).addScaledVector(P.vel,0.5);
+    sbThrowNow(b,_sbV);
+  }else if(sbPCcool<=0&&!menuOpen){
+    const gy=hgt(P.pos.x,P.pos.z,P.pos.y+1.5);
+    if(Number.isFinite(gy)&&P.pos.y-gy<1.6&&grassNear(P.pos.x,gy,P.pos.z,0.1)){const nb=sbGrab();if(nb)sbPC.ball=nb}
+  }
+});
+function snowRecv(id,d){ // another player threw a snowball: simulate our own copy (visual only)
+  if(!sbPool.length||!finiteArr(d.p,3)||!finiteArr(d.v,3))return;
+  const r=remotes.get(id);if(!r)return;
+  const nowMs=performance.now();if(nowMs-(r.sbT||0)<150)return;r.sbT=nowMs; // rate limit per player
+  if(r.pos&&Math.hypot(d.p[0]-r.pos.x,d.p[1]-r.pos.y,d.p[2]-r.pos.z)>12)return; // must start near whoever threw it
+  _sbRV.set(d.v[0],d.v[1],d.v[2]);const sp=_sbRV.length(),mx=SNOWBALLS.MAXV*1.5;if(sp>mx)_sbRV.multiplyScalar(mx/sp);
+  const b=sbAlloc();if(!b)return;
+  sbLaunch(b,_sbRA.set(d.p[0],d.p[1],d.p[2]),_sbRV,id);
+}
+let sbHS=[false,false],sbHT=0;
+const sbRGeo=new THREE.SphereGeometry(SNOWBALLS.R,10,8),sbRMat=new THREE.MeshLambertMaterial({color:0xf4f8ff}),sbRH=new Map(),_sbA2=V(),_sbL2=V();
+function snowHeldRecv(id,d){ // another player picked a snowball up / put it away
+  const r=remotes.get(id);if(!r||!Array.isArray(d.h))return;
+  const now=performance.now();if(now-(r.sbhRate||0)<80)return;r.sbhRate=now;
+  r.sbh=[d.h[0]===1||d.h[0]===true,d.h[1]===1||d.h[1]===true];r.sbhT=now;
+}
+function sbRemoteHeld(now){ // draw the balls other players are holding, in their hands
+  for(const [id,arr] of sbRH)if(!remotes.has(id)){arr.forEach(m=>scene.remove(m));sbRH.delete(id)}
+  for(const [id,r] of remotes){
+    let arr=sbRH.get(id);const f=r.sbh,on=f&&now-r.sbhT<8000&&(f[0]||f[1]);
+    if(!on){if(arr)arr.forEach(m=>{m.visible=false});continue}
+    if(!arr){arr=[0,1].map(()=>{const m=new THREE.Mesh(sbRGeo,sbRMat);m.visible=false;m.raycast=()=>{};m.userData.noMocap=true;scene.add(m);return m});sbRH.set(id,arr)}
+    for(let k=0;k<2;k++){
+      const m=arr[k];m.visible=!!f[k];if(!f[k])continue;
+      try{const rg=r.g.rig,wr=rg.wrist[k],lo=rg.lower[k];wr.getWorldPosition(_sbA2);lo.getWorldPosition(_sbL2);_sbL2.subVectors(_sbA2,_sbL2).normalize();m.position.copy(_sbA2).addScaledVector(_sbL2,0.11*(r.g.group.scale.x||1))}catch(e){m.visible=false}
+    }
+  }
+}
+function snowPopRecv(id,d){ // another player's snowball broke: show and play the break where THEY saw it
+  if(!sbPool.length||!finiteArr(d.p,3)||!finiteArr(d.d,3))return;
+  const r=remotes.get(id);if(!r)return;
+  const nowMs=performance.now();if(nowMs-(r.sbpT||0)<30)return;r.sbpT=nowMs; // rate limit per player
+  if(r.pos&&Math.hypot(d.p[0]-r.pos.x,d.p[1]-r.pos.y,d.p[2]-r.pos.z)>250)return; // must be somewhere a throw could reach
+  let old=null;for(const b of sbPool)if(b.st===2&&b.owner===id&&(!old||b.born<old.born))old=b;
+  if(old){old.st=0;old.m.visible=false} // our copy of that ball is done
+  _sbA2.set(d.p[0],d.p[1],d.p[2]);
+  const me=P.g.group.position;if(Math.hypot(_sbA2.x-me.x,_sbA2.y-me.y,_sbA2.z-me.z)<SNOWBALLS.HIT_R+0.8)return; // it hit ME: my own copy already showed that
+  const hard=d.w===1;_sbRV.set(d.d[0],d.d[1],d.d[2]);
+  sbBurst(_sbA2,_sbRV,hard?1.7:1);sfxSplat(distGain(_sbA2),hard);
+}
 const mapCollisionMeshes=[];
 mapGltf.scene.traverse(o=>{
   if(o.isMesh && o.geometry && o.geometry.attributes && o.geometry.attributes.position){
@@ -772,6 +1057,210 @@ function reset(){P.pos.set(0,0,0);
   for(let k=0;k<2;k++)armOffset(P.g,k,P.a[k],P.b[k],P.prev[k])}
 reset();
 
+// ---------- MODS (exclusive build): local-only movement mods, a "Mods" page in the desktop menu and the VR menu ----------
+const MODS={spd:0,jmp:0,grv:0,arm:0,air:false,fly:false,plat:false,clip:false,tp:false,voice:0,grap:false,dash:false,bounce:false,trail:false,fire:false};
+const VOICES=[['Normal',1],['High',1.3],['Chipmunk',1.65],['Low',0.8],['Deep',0.65]];
+let voicePitch=null; // set up by the voice chat code
+const applyPitch=()=>{if(voicePitch)voicePitch.value=VOICES[MODS.voice][1]};
+let modSpot=null,modWarp=null; // saved spot / pending teleport
+const ARM_MULT=[1,1.3,1.6,2],modArm=()=>ARM_MULT[MODS.arm];
+const MOD_MULT=[1,1.5,2,3],MOD_GRAV=[1,0.5,0.2,0],MOD_GRAV_NAME=['Normal','Half','Low','Zero'];
+const modSpd=()=>MOD_MULT[MODS.spd],modJmp=()=>MOD_MULT[MODS.jmp],modGrav=()=>ON.has('hover')||ON.has('statue')||MODS.clip||(MODS.fly&&!renderer.xr.isPresenting)?0:MOD_GRAV[MODS.grv];
+const modKey=()=>''+modPage+[...ON].join()+MODS.spd+MODS.jmp+MODS.grv+(MODS.air?1:0)+(MODS.fly?1:0)+MODS.arm+(MODS.plat?1:0)+(MODS.clip?1:0)+(MODS.tp?1:0)+(modSpot?1:0)+MODS.voice+['grap','dash','bounce','trail','fire'].map(k=>+MODS[k]).join('');
+const modAct=k=>{if(k==='prev'||k==='next'){const n=Math.ceil(MOD_ROWS.length/10);modPage=(modPage+(k==='next'?1:n-1))%n;return}if(PACK.has(k)){packToggle(k);return}if(k==='voice'){MODS.voice=(MODS.voice+1)%VOICES.length;applyPitch();return}if(k==='save'){modSpot=P.pos.clone();return}if(k==='go'){if(modSpot)modWarp=modSpot.clone();return}if(typeof MODS[k]==='boolean')MODS[k]=!MODS[k];else MODS[k]=(MODS[k]+1)%4;P.g.armMul=modArm()};
+const modReset=()=>{packReset();MODS.spd=MODS.jmp=MODS.grv=0;MODS.arm=0;MODS.air=MODS.fly=MODS.plat=MODS.clip=MODS.tp=false;modSpot=modWarp=null;MODS.voice=0;MODS.grap=MODS.dash=MODS.bounce=MODS.trail=MODS.fire=false;applyPitch();P.g.armMul=1};
+const MOD_ROWS=[['spd','Speed',()=>modSpd()+'x',()=>MODS.spd>0],['jmp','Jump boost',()=>modJmp()+'x',()=>MODS.jmp>0],['grv','Gravity',()=>MOD_GRAV_NAME[MODS.grv],()=>MODS.grv>0],['air','Air jump',()=>MODS.air?'ON':'OFF',()=>MODS.air],['fly','Fly',()=>MODS.fly?'ON':'OFF',()=>MODS.fly],['arm','Long arms',()=>modArm()+'x',()=>MODS.arm>0],['plat','Platforms',()=>MODS.plat?'ON':'OFF',()=>MODS.plat],['clip','Noclip',()=>MODS.clip?'ON':'OFF',()=>MODS.clip],['tp','Teleport',()=>MODS.tp?'ON':'OFF',()=>MODS.tp],['save','Save spot',()=>modSpot?'saved':'none',()=>false],['go','Go to spot',()=>modSpot?'ready':'none',()=>false],['voice','Voice',()=>VOICES[MODS.voice][0],()=>MODS.voice>0],['grap','Grapple',()=>MODS.grap?'ON':'OFF',()=>MODS.grap],['dash','Dash',()=>MODS.dash?'ON':'OFF',()=>MODS.dash],['bounce','Bouncy',()=>MODS.bounce?'ON':'OFF',()=>MODS.bounce],['trail','Trail',()=>MODS.trail?'ON':'OFF',()=>MODS.trail],['fire','Fireworks',()=>MODS.fire?'ON':'OFF',()=>MODS.fire]];
+
+// ---------- mod pack: every entry works on PC and VR ----------
+const ON=new Set(),PACK=new Map();let modPage=0,packBase=null,packLight=null;
+function pk(id,name,o){PACK.set(id,o);MOD_ROWS.push([id,name,()=>o.act?'GO':ON.has(id)?'ON':'OFF',()=>ON.has(id)])}
+const move=(id,name,run)=>pk(id,name,{run}),action=(id,name,act)=>pk(id,name,{act});
+const flat=()=>cam.getWorldDirection(V()).setY(0).normalize();
+// props = things the mods put in the world; spawned = the ones Monster mode can pick up
+const spawned=[],props=[];let hud=null,msgT=0,score=0,lava=0,paintT=0,rewind=null;const hist=[];
+const mat=c=>new THREE.MeshStandardMaterial({color:c,emissive:c,emissiveIntensity:0.25});
+const mesh=(geo,c,at)=>{const o=new THREE.Mesh(geo,mat(c));o.position.copy(at);scene.add(o);return o};
+const ahead=d=>cam.getWorldPosition(V()).addScaledVector(cam.getWorldDirection(V()),d);
+const near=(o,r)=>o.position.distanceTo(P.pos)<r;
+function prop(o,run,id){props.push({o,run,id});return o}
+function drop(id){for(let i=props.length-1;i>=0;i--)if(!id||props[i].id===id){scene.remove(props[i].o);const j=spawned.indexOf(props[i].o);if(j>=0)spawned.splice(j,1);props.splice(i,1)}}
+function say(text){if(!hud){const c=document.createElement('canvas');c.width=512;c.height=64;hud=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthTest:false,fog:false}));hud.scale.set(0.8,0.1,1);hud.renderOrder=999;scene.add(hud)}
+  const c=hud.material.map.image,x=c.getContext('2d');x.clearRect(0,0,512,64);x.fillStyle='#000a';x.fillRect(0,0,512,64);x.fillStyle='#fff';x.font='bold 34px sans-serif';x.textAlign='center';x.fillText(text,256,44);hud.material.map.needsUpdate=true;msgT=2.5}
+// a ball you (or your friends' grabbing hands) can knock around
+function kickBall(c,r,bounce,g){const o=mesh(new THREE.SphereGeometry(r,20,14),c,ahead(2)),v=V(),last=o.position.clone();spawned.push(o);
+  prop(o,dt=>{const moved=o.position.distanceTo(last);if(moved>0.01)v.copy(o.position).sub(last).divideScalar(dt);
+    v.y-=g*dt;o.position.addScaledVector(v,dt);
+    const n=[];MapCol.pushOut(o.position,r,n);for(let i=0;i<n.length;i+=3){const N=V(n[i],n[i+1],n[i+2]),d=v.dot(N);if(d<0)v.addScaledVector(N,-(1+bounce)*d)}
+    const away=o.position.clone().sub(P.pos);if(away.length()<r+0.45)v.addScaledVector(away.normalize(),30*dt).addScaledVector(P.vel,dt*8);
+    last.copy(o.position)},'balls')}
+action('soccer','Soccer ball',()=>kickBall(0xffffff,0.3,0.7,7));
+action('beach','Beach balloon',()=>kickBall(0xff5d8f,0.45,0.9,1.5));
+action('bowl','Bowling ball',()=>kickBall(0x222266,0.35,0.2,12));
+action('pad','Jump pad',()=>{const o=mesh(new THREE.CylinderGeometry(0.6,0.6,0.1,24),0x22c55e,ahead(2));o.position.y=hgt(o.position.x,o.position.z,o.position.y+1)+0.06;
+  prop(o,()=>{if(near(o,0.9)){P.vel.y=12;P.was=false;P.jumpT=0.3;sfxWhoosh(1)}})});
+let portals=[];
+action('portal','Portal (place 2)',()=>{if(portals.length>1){drop('portal');portals=[]}let wait=0;const o=mesh(new THREE.TorusGeometry(0.7,0.08,10,32),portals.length?0xff8800:0x2288ff,ahead(3));o.lookAt(cam.getWorldPosition(V()));portals.push(o);
+  prop(o,dt=>{wait-=dt;const other=portals[1-portals.indexOf(o)];if(other&&near(o,0.7)&&performance.now()>(o.userData.cool||0)){other.userData.cool=performance.now()+1500;modWarp=other.position.clone()}},'portal');say(portals.length<2?'Place the second portal':'Portals linked')});
+action('hole','Black hole',()=>{drop('hole');let t=8;const o=mesh(new THREE.SphereGeometry(0.5,24,16),0x14001f,ahead(6));
+  prop(o,dt=>{const d=o.position.clone().sub(P.pos);if((t-=dt)<=0){drop('hole');return}if(d.length()<25){P.vel.addScaledVector(d.normalize(),18*dt);P.vel.y+=GRAV*0.6*dt}for(const b of spawned)b.position.lerp(o.position,dt*0.6);o.scale.setScalar(1+Math.sin(t*9)*0.15)},'hole')});
+action('blast','Shockwave',()=>{for(const b of spawned){const d=b.position.clone().sub(P.pos);if(d.length()<12)b.position.addScaledVector(d.normalize(),0.6)}
+  const o=mesh(new THREE.TorusGeometry(1,0.05,8,48),0x7dd3fc,P.pos);o.rotation.x=PI/2;let t=0;prop(o,dt=>{t+=dt;o.scale.setScalar(1+t*14);if(t>0.6){scene.remove(o);o.visible=false}},'fx');P.vel.y=6});
+action('rewind','Time rewind',()=>{rewind=hist.splice(0);say('Rewinding...')});
+action('yoyo','Boomerang warp',()=>{const home=P.pos.clone();let t=5;const o=mesh(new THREE.OctahedronGeometry(0.3),0xfacc15,home);say('Back here in 5 seconds');prop(o,dt=>{o.rotation.y+=dt*4;if(o.visible&&(t-=dt)<=0){modWarp=home.clone();o.visible=false}},'fx')});
+function game_(id,name,start){pk(id,name,{start,end:()=>drop(id)})}
+function scatter(id,n,geo,c,hit){for(let i=0;i<n;i++){const x=P.pos.x+Math.random()*24-12,z=P.pos.z+Math.random()*24-12,y=hgt(x,z,P.pos.y+8);
+  const o=mesh(geo,c,V(x,(Number.isFinite(y)?y:P.pos.y)+0.6+(id==='rings'?Math.random()*4:0),z));prop(o,dt=>{o.rotation.y+=dt*3;if(o.visible&&near(o,0.9)){o.visible=false;hit()}},id)}}
+game_('coins','Coin hunt',()=>{score=0;scatter('coins',15,new THREE.TorusGeometry(0.22,0.08,8,20),0xffc400,()=>say('Coins '+(++score)+' / 15'))});
+game_('rings','Ring race',()=>{let n=0;const t0=performance.now();scatter('rings',8,new THREE.TorusGeometry(0.8,0.09,8,32),0x22d3ee,()=>say(++n<8?'Ring '+n+' / 8':'Finished in '+((performance.now()-t0)/1000).toFixed(1)+'s'))});
+game_('meteor','Meteor dodge',()=>{for(let i=0;i<6;i++){const o=mesh(new THREE.DodecahedronGeometry(0.4),0xff4d00,P.pos);const reset_=()=>o.position.set(P.pos.x+Math.random()*10-5,P.pos.y+8+Math.random()*8,P.pos.z+Math.random()*10-5);reset_();
+  prop(o,dt=>{o.position.y-=7*dt;if(near(o,0.7)){say('Hit!');P.vel.y=7;reset_()}else if(o.position.y<P.pos.y-4)reset_()},'meteor')}});
+game_('pet','Pet buddy',()=>{const o=mesh(new THREE.IcosahedronGeometry(0.2,1),0x34d399,P.pos);prop(o,dt=>{const t=performance.now()/500;o.position.lerp(V(P.pos.x+Math.cos(t)*1.2,P.pos.y+0.6+Math.sin(t*2)*0.2,P.pos.z+Math.sin(t)*1.2),Math.min(1,3*dt));o.rotation.y+=dt*2},'pet')});
+game_('ghost','Ghost clone',()=>{const o=mesh(THREE.CapsuleGeometry?new THREE.CapsuleGeometry(0.3,0.5):new THREE.SphereGeometry(0.45),0xaaccff,P.pos);o.material.transparent=true;o.material.opacity=0.4;prop(o,()=>{const h=hist[Math.max(0,hist.length-60)];if(h)o.position.copy(h)},'ghost')});
+game_('balloon','Balloon ride',()=>{const o=new THREE.Group();[0xef4444,0x3b82f6,0xfacc15].forEach((c,i)=>{const b=new THREE.Mesh(new THREE.SphereGeometry(0.3,16,12),mat(c));b.position.set((i-1)*0.45,i===1?0.25:0,0);o.add(b)});scene.add(o);
+  prop(o,()=>{o.position.set(P.pos.x,P.pos.y+1.6,P.pos.z);P.vel.y=Math.max(P.vel.y,0.9)},'balloon')});
+move('lava','Floor is lava',dt=>{lava=P.gnd?lava+dt:0;if(lava>1){lava=0;say('Burned! Jump!');P.vel.y=9;P.jumpT=0.3;P.was=false}});
+move('climb','Spider climb',()=>{const n=handNormal(P.pos.x,P.pos.y,P.pos.z,R*SIZE+0.25,V());if(n&&Math.abs(n.y)<0.5)P.vel.y=3});
+move('paint','Air paint',dt=>{if((paintT-=dt)>0)return;paintT=0.06;const at=renderer.xr.isPresenting&&byHand[1]?byHand[1].grip.getWorldPosition(V()):ahead(2.5);
+  const o=mesh(trailGeo,new THREE.Color().setHSL((performance.now()/3000)%1,1,0.55).getHex(),at);prop(o,()=>{},'paint');if(props.length>400){scene.remove(props[0].o);props.shift()}});
+move('bridge','Sky bridge',()=>{if(P.vel.y<0.5&&!P.gnd&&Math.hypot(P.vel.x,P.vel.z)+(P.wv?P.wv.length():0)>1){const y=P.pos.y+(BODY_LIFT-R)*SIZE;const o=mesh(new THREE.BoxGeometry(0.5,0.05,0.5),0xa78bfa,V(P.pos.x,y-0.03,P.pos.z));let t=2;setPlat(3,P.pos.x,y,P.pos.z);
+  prop(o,dt=>{if((t-=dt)<0){scene.remove(o);o.visible=false}},'fx')}else setPlat(3)});
+function packScene(){}
+function packToggle(id){const o=PACK.get(id);if(o.act){o.act();return}
+  if(ON.has(id)){ON.delete(id);if(o.end)o.end();if(id==='bridge')setPlat(3)}else{ON.add(id);if(o.start)o.start()}
+  if(id==='monster'){MODS.arm=ON.has(id)?3:0;P.g.armMul=modArm()}}
+function packReset(){ON.clear();drop();portals=[];rewind=null;hist.length=0;if(hud)hud.visible=false;if(MOD_ROWS.length)setPlat(3)}
+function packStep(dt){
+  if(rewind){const h=rewind.pop();if(h){modWarp=h.clone();if(rewind.length)rewind.pop()}else rewind=null}
+  else{hist.push(P.pos.clone());if(hist.length>300)hist.shift()}
+  for(const id of ON){const o=PACK.get(id);if(o.run)o.run(dt)}
+  for(const p of props.slice())if(props.includes(p))p.run(dt);
+  if(hud){msgT-=dt;hud.visible=msgT>0;hud.position.copy(ahead(1.2));hud.position.y-=0.25}
+}
+pk('monster','MONSTER MODE',{});MOD_ROWS.unshift(MOD_ROWS.pop()); // first button on page 1
+
+// ---------- mod platforms: slots 0/1 = VR hands, 2 = PC (hold F) ----------
+const PLATS=[null,null,null,null],PW=0.28,PT=0.03;
+const platGeo=new THREE.BoxGeometry(PW*2,PT*2,PW*2),platMat=new THREE.MeshStandardMaterial({color:0x8e44ad,emissive:0x3d1259,transparent:true,opacity:0.85});
+function setPlat(i,x,y,z){ // y = top surface; call with no position to remove
+  let p=PLATS[i];
+  if(x===undefined){if(p){scene.remove(p);PLATS[i]=null}return}
+  if(p)return; // stays put while the button is held
+  p=PLATS[i]=new THREE.Mesh(platGeo,platMat);p.position.set(x,y-PT,z);scene.add(p)}
+function platPush(pos,r,out){let hit=false;
+  for(const p of PLATS){if(!p)continue;const c=p.position;
+    const dx=pos.x-Math.max(c.x-PW,Math.min(c.x+PW,pos.x)),dy=pos.y-Math.max(c.y-PT,Math.min(c.y+PT,pos.y)),dz=pos.z-Math.max(c.z-PW,Math.min(c.z+PW,pos.z));
+    const d=Math.hypot(dx,dy,dz);if(d>=r)continue;hit=true;
+    if(d>1e-6){const k=(r-d)/d;pos.x+=dx*k;pos.y+=dy*k;pos.z+=dz*k;if(out)out.push(dx/d,dy/d,dz/d)}
+    else{pos.y=c.y+PT+r;if(out)out.push(0,1,0)}}
+  return hit}
+{const push=MapCol.pushOut,near=MapCol.near,tmp={x:0,y:0,z:0};
+  MapCol.pushOut=(pos,r,out)=>{const a=push(pos,r,out),b=platPush(pos,r,out);return a||b};
+  MapCol.near=(x,y,z,r)=>{tmp.x=x;tmp.y=y;tmp.z=z;return platPush(tmp,r,null)||near(x,y,z,r)}}
+
+// ---------- hand menu (VR): right A shows/hides it on your left hand, tap a row with your right hand ----------
+const HM={on:false,aPrev:false,trig:false,aim:false,hover:-1,laser:null,key:'',mesh:null,c:null,tex:null};
+const HM_W=0.36,HM_CW=768,HM_TOP=64,HM_ROW=48,HM_N=13,hmRow=i=>i<10?MOD_ROWS[modPage*10+i]:i===10?['prev','< Page '+(modPage+1),null]:i===11?['next','Next >',null]:null,HM_CH=HM_TOP+Math.ceil(HM_N/2)*HM_ROW+8,HM_H=HM_W*HM_CH/HM_CW,_hmTip=V();
+function hmMake(){
+  HM.c=document.createElement('canvas');HM.c.width=HM_CW;HM.c.height=HM_CH;HM.tex=new THREE.CanvasTexture(HM.c);HM.tex.colorSpace=THREE.SRGBColorSpace;
+  HM.mesh=new THREE.Mesh(new THREE.PlaneGeometry(HM_W,HM_H),new THREE.MeshBasicMaterial({map:HM.tex,side:THREE.DoubleSide,toneMapped:false}));
+  HM.mesh.position.set(0.02,0.19,-0.03);HM.mesh.rotation.x=-0.7}
+function hmDraw(){
+  const key=modKey()+HM.hover;if(key===HM.key)return;HM.key=key;const x=HM.c.getContext('2d');
+  x.fillStyle='#4c1d95';x.fillRect(0,0,HM_CW,HM_CH);x.textAlign='center';x.textBaseline='middle';
+  x.fillStyle='#fff';x.font='bold 34px sans-serif';x.fillText('WEB TAG mods',HM_CW/2,HM_TOP/2);
+  x.font='bold 26px sans-serif';
+  for(let i=0;i<HM_N;i++){const r=hmRow(i);if(!r&&i<10)continue;const y=HM_TOP+(i>>1)*HM_ROW,X=(i%2)*384,on=r&&r[3]&&r[3]();
+    x.fillStyle=on?'#3ecf6a':r?'#1c1c24':'#b45309';x.fillRect(X+8,y+4,368,HM_ROW-8);
+    x.fillStyle=on?'#000':'#fff';x.fillText(r?(r[2]?r[1]+': '+r[2]():r[1]):'Reset mods',X+192,y+HM_ROW/2,356);
+    if(i===HM.hover){x.strokeStyle='#fff';x.lineWidth=4;x.strokeRect(X+8,y+4,368,HM_ROW-8)}}
+  HM.tex.needsUpdate=true}
+function hmHide(){HM.aim=false;HM.hover=-1;if(HM.mesh)HM.mesh.visible=false;if(HM.laser)HM.laser.visible=false}
+function hmStep(){
+  const R_=byHand[1],L=byHand[0],a=!!(R_&&R_.gp&&R_.gp.buttons[4]&&R_.gp.buttons[4].pressed);
+  if(a&&!HM.aPrev)HM.on=!HM.on;HM.aPrev=a;
+  if(!HM.on||!L||menuOpen){hmHide();return}
+  if(!HM.mesh)hmMake();if(HM.mesh.parent!==L.grip)L.grip.add(HM.mesh);HM.mesh.visible=true;hmDraw();
+  // same laser + trigger as the main menu and the camera
+  const tr=!!(R_&&R_.gp&&R_.gp.buttons[0]&&R_.gp.buttons[0].pressed),press=tr&&!HM.trig;HM.trig=tr;
+  const c=R_&&ctrls[grips.indexOf(R_.grip)];if(!c){HM.aim=false;return}
+  if(!HM.laser){HM.laser=new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(),V(0,0,-1)]),new THREE.LineBasicMaterial({color:0xffd54a,fog:false}))}
+  if(HM.laser.parent!==c)c.add(HM.laser);
+  HM.mesh.updateWorldMatrix(true,false);c.updateMatrixWorld(true);_mo.setFromMatrixPosition(c.matrixWorld);_md.set(0,0,-1).transformDirection(c.matrixWorld);_rc.set(_mo,_md);
+  const h=_rc.intersectObject(HM.mesh,false)[0];HM.aim=!!h;HM.hover=-1;HM.laser.visible=true;HM.laser.scale.z=(h?h.distance:2.5*rig.scale.x)/rig.scale.x;
+  if(!h)return;
+  const L_=HM.mesh.worldToLocal(h.point.clone()),line=Math.floor(((HM_H/2-L_.y)/HM_H*HM_CH-HM_TOP)/HM_ROW),i=line<0?-1:line*2+(L_.x>0?1:0);
+  if(i<0||i>=HM_N)return;HM.hover=i;
+  if(press){const r=hmRow(i);if(r)modAct(r[0]);else if(i===12)modReset();pulse(R_.gp)}}
+
+// teleport: where the camera is looking
+let tpPrev=false;const _tpDir=V();
+function modAim(){cam.getWorldDirection(_tpDir);groundRaycaster.set(cam.getWorldPosition(V()),_tpDir);groundRaycaster.near=0;groundRaycaster.far=200;
+  const h=groundRaycaster.intersectObjects(mapCollisionMeshes,true)[0];if(!h)return null;
+  const d=h.point.clone().addScaledVector(_tpDir,-R*1.5*SIZE);d.y-=BODY_LIFT*SIZE;moveBodyAt(d,0,0,0,R*SIZE,null);return d}
+
+// ---------- fun mods: grapple, dash, trail, fireworks. PC: hold R, X, G. VR: left trigger, X, Y ----------
+const FX={rope:null,anchor:null,dash:false,fire:false,cool:0,t:0,list:[],hue:0};
+const trailGeo=new THREE.SphereGeometry(0.07,8,6);
+function fxAdd(o,life,vel){scene.add(o);FX.list.push({o,life,max:life,vel})}
+function modFun(dt){
+  const vr=renderer.xr.isPresenting,g=byHand[0]&&byHand[0].gp,b=i=>!!(vr&&!menuOpen&&g&&g.buttons[i]&&g.buttons[i].pressed);
+  const look=()=>cam.getWorldDirection(V());
+  // grapple: hold to reel yourself toward what you were looking at
+  if(MODS.grap&&(vr?b(0):key.KeyR)){
+    if(!FX.anchor){groundRaycaster.set(cam.getWorldPosition(V()),look());groundRaycaster.near=0;groundRaycaster.far=80;
+      const h=groundRaycaster.intersectObjects(mapCollisionMeshes,true)[0];if(h)FX.anchor=h.point.clone()}
+    if(FX.anchor){const d=FX.anchor.clone().sub(P.pos);if(d.length()>1){P.vel.addScaledVector(d.normalize(),24*dt);P.vel.y+=GRAV*modGrav()*0.7*dt;P.was=false;P.coy=0}
+      if(!FX.rope){FX.rope=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x22d3ee}));FX.rope.frustumCulled=false;scene.add(FX.rope)}
+      FX.rope.geometry.setFromPoints([P.pos,FX.anchor]);FX.rope.visible=true}
+  }else{FX.anchor=null;if(FX.rope)FX.rope.visible=false}
+  // rocket dash
+  FX.cool-=dt;const dk=!!(MODS.dash&&(vr?b(4):key.KeyX));
+  if(dk&&!FX.dash&&FX.cool<=0){P.vel.copy(look()).multiplyScalar(10*modSpd());P.was=false;P.coy=0;P.hist=[];FX.cool=0.6;sfxWhoosh(1)}FX.dash=dk;
+  // fireworks where you look
+  const fk=!!(MODS.fire&&(vr?b(5):key.KeyG));
+  if(fk&&!FX.fire){const at=cam.getWorldPosition(V()).addScaledVector(look(),6),n=60,pos=new Float32Array(n*3),vel=[];
+    for(let i=0;i<n;i++){at.toArray(pos,i*3);vel.push(V().randomDirection().multiplyScalar(2+Math.random()*2))}
+    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
+    const o=new THREE.Points(geo,new THREE.PointsMaterial({color:new THREE.Color().setHSL(Math.random(),1,0.6),size:0.14,transparent:true,fog:false}));o.frustumCulled=false;fxAdd(o,1.4,vel);sfxWhoosh(0.7)}FX.fire=fk;
+  // rainbow trail
+  FX.t-=dt;if(MODS.trail&&FX.t<=0&&P.vel.lengthSq()+(P.wv?P.wv.lengthSq():0)>1){FX.t=0.05;FX.hue=(FX.hue+0.04)%1;
+    const o=new THREE.Mesh(trailGeo,new THREE.MeshBasicMaterial({color:new THREE.Color().setHSL(FX.hue,1,0.55),transparent:true}));o.position.copy(P.pos);fxAdd(o,1)}
+  for(let i=FX.list.length-1;i>=0;i--){const f=FX.list[i];f.life-=dt;
+    if(f.life<=0){scene.remove(f.o);f.o.material.dispose();if(f.vel)f.o.geometry.dispose();FX.list.splice(i,1);continue}
+    f.o.material.opacity=f.life/f.max;
+    if(f.vel){const a=f.o.geometry.attributes.position;f.vel.forEach((v,j)=>{v.y-=3*dt;a.setXYZ(j,a.getX(j)+v.x*dt,a.getY(j)+v.y*dt,a.getZ(j)+v.z*dt)});a.needsUpdate=true}}
+}
+
+// ---------- monster mode: grab players (private rooms only) and spawned shapes. PC: hold H. VR: grip ----------
+// The grabbed player can always escape: Space on PC, both grips in VR.
+const HOLD=[null,null];let heldBy=null,heldAt=0,safeUntil=0;
+const sendTo=(id,m)=>{if(net)net.conns.forEach((c,k)=>{if(c.open&&key_(k)===id)c.send(m)})};
+function grabRecv(id,d){
+  if(!roomCode||performance.now()<safeUntil)return;
+  if(d.t==='grab'&&finiteArr(d.p,3)&&(!heldBy||heldBy===id)){heldBy=id;heldAt=performance.now();modWarp=V(d.p[0],d.p[1],d.p[2])}
+  else if(d.t==='drop'&&heldBy===id&&finiteArr(d.v,3)){heldBy=null;P.vel.set(d.v[0],d.v[1],d.v[2]).clampLength(0,15);P.was=false}}
+
+function monsterStep(dt){
+  const vr=renderer.xr.isPresenting,now=performance.now();
+  const gr=k=>!!(vr&&byHand[k]&&byHand[k].gp&&byHand[k].gp.buttons[1]&&byHand[k].gp.buttons[1].pressed);
+  if(heldBy){if((vr?gr(0)&&gr(1):key.Space)){heldBy=null;safeUntil=now+5000}else if(now-heldAt>500)heldBy=null}
+  for(let k=0;k<2;k++){
+    const down=ON.has('monster')&&!menuOpen&&(vr?gr(k):k===1&&!!key.KeyH);
+    let at;if(vr)at=P.g.rig.wrist[k].getWorldPosition(V());else at=cam.getWorldPosition(V()).addScaledVector(cam.getWorldDirection(V()),P.third?5:2.5);
+    let h=HOLD[k];
+    if(down&&!h){let best=vr?1.3:3;
+      if(roomCode)remotes.forEach((r,id)=>{const d=r.pos.distanceTo(at);if(d<best){best=d;h={id}}});
+      for(const o of spawned){const d=o.position.distanceTo(at);if(d<best){best=d;h={o}}}
+      if(h){h.last=at.clone();h.v=V();h.t=0;HOLD[k]=h;sfxThump(0.6)}}
+    if(!h)continue;
+    if(dt>0)h.v.lerp(at.clone().sub(h.last).divideScalar(dt),0.4);h.last.copy(at);
+    if(down){if(h.o)h.o.position.copy(at);else if((h.t-=dt)<=0){h.t=1/20;sendTo(h.id,{t:'grab',p:[at.x,at.y-0.3,at.z]})}}
+    else{const v=vr?h.v.multiplyScalar(1.5):cam.getWorldDirection(V()).multiplyScalar(10);
+      if(h.id)sendTo(h.id,{t:'drop',v:[v.x,v.y,v.z]});HOLD[k]=null}
+  }
+}
+
+
 // ---------- cosmetics: hats (procedural, attached to the head bone) ----------
 const COLS=[0xc0392b,0x2980b9,0x27ae60,0xf1c40f,0x8e44ad,0xf2f2f2,0x2b2b2b,0xe67e22];
 const MT=(c,r=0.7)=>new THREE.MeshStandardMaterial({color:c,roughness:r,side:THREE.DoubleSide});
@@ -895,101 +1384,27 @@ function furTick(t){const f=g=>{if(g.tg)redTick(g,t);else if(g.fur===-1)rainbow(
 // Mic cosmetic settings (the Mic code itself is further down, next to the stick)
 const MIC_LEN=1.0,MIC_ADJ={s:0.56,x:-0.06,y:0.02,z:0,rx:0,ry:-100,rz:-65};
 let micGltf=null,micState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Mic button)
-const cos={hat:0,col:0,fur:FUR_ORIG,shirt:0,cmic:0};let net=null; /* shirt: 1 = wearing the MOMKESHIRT (off by default) */
+// Candy Cane cosmetic settings (the code is further down, next to the Mic). Same placement system as the stick and the mic.
+const CANE_LEN=1.0,CANE_ADJ={s:0.5,x:-0.105,y:0.05,z:0.009,rx:0,ry:-100,rz:-65};
+let caneGltf=null,caneState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Cane button)
+const cos={hat:0,col:0,fur:FUR_ORIG,shirt:0,cmic:0,cane:0};let net=null; /* shirt: 1 = wearing the MOMKESHIRT (off by default) */
 let wasBanned=false;let sb=null,myUid=null,myRole='player',myRoles=[],loadingOutfit=false,outfitT=0; // account state (Supabase), filled in by the account code further down
 const amBanned=()=>hasRole('banned',myRoles,myRole); // banned beats every other role, even if a mod/owner copy is left in the roles array
-const OPEN_COSMETICS=true; // EXCLUSIVE BUILD: every hidden cosmetic (mod stick, manager stick, owner badge, CC badge) is unlocked for everyone. Set to false to go back to role-gated cosmetics.
-// ---------- MODS (exclusive build): local-only movement mods, a "Mods" page in the desktop menu and the VR menu ----------
-const MODS={spd:0,jmp:0,grv:0,arm:0,air:false,fly:false,plat:false,clip:false,tp:false,voice:0,grap:false,dash:false,bounce:false,trail:false,fire:false};
-const VOICES=[['Normal',1],['High',1.3],['Chipmunk',1.65],['Low',0.8],['Deep',0.65]];
-let voicePitch=null; // set up by the voice chat code
-const applyPitch=()=>{if(voicePitch)voicePitch.value=VOICES[MODS.voice][1]};
-let modSpot=null,modWarp=null; // saved spot / pending teleport
-const ARM_MULT=[1,1.3,1.6,2],modArm=()=>ARM_MULT[MODS.arm];
-const MOD_MULT=[1,1.5,2,3],MOD_GRAV=[1,0.5,0.2,0],MOD_GRAV_NAME=['Normal','Half','Low','Zero'];
-const modSpd=()=>MOD_MULT[MODS.spd],modJmp=()=>MOD_MULT[MODS.jmp],modGrav=()=>ON.has('hover')||ON.has('statue')||MODS.clip||(MODS.fly&&!renderer.xr.isPresenting)?0:MOD_GRAV[MODS.grv];
-const modKey=()=>''+modPage+[...ON].join()+MODS.spd+MODS.jmp+MODS.grv+(MODS.air?1:0)+(MODS.fly?1:0)+MODS.arm+(MODS.plat?1:0)+(MODS.clip?1:0)+(MODS.tp?1:0)+(modSpot?1:0)+MODS.voice+['grap','dash','bounce','trail','fire'].map(k=>+MODS[k]).join('');
-const modAct=k=>{if(k==='prev'||k==='next'){const n=Math.ceil(MOD_ROWS.length/10);modPage=(modPage+(k==='next'?1:n-1))%n;return}if(PACK.has(k)){packToggle(k);return}if(k==='voice'){MODS.voice=(MODS.voice+1)%VOICES.length;applyPitch();return}if(k==='save'){modSpot=P.pos.clone();return}if(k==='go'){if(modSpot)modWarp=modSpot.clone();return}if(typeof MODS[k]==='boolean')MODS[k]=!MODS[k];else MODS[k]=(MODS[k]+1)%4;P.g.armMul=modArm()};
-const modReset=()=>{packReset();MODS.spd=MODS.jmp=MODS.grv=0;MODS.arm=0;MODS.air=MODS.fly=MODS.plat=MODS.clip=MODS.tp=false;modSpot=modWarp=null;MODS.voice=0;MODS.grap=MODS.dash=MODS.bounce=MODS.trail=MODS.fire=false;applyPitch();P.g.armMul=1};
-const MOD_ROWS=[['spd','Speed',()=>modSpd()+'x',()=>MODS.spd>0],['jmp','Jump boost',()=>modJmp()+'x',()=>MODS.jmp>0],['grv','Gravity',()=>MOD_GRAV_NAME[MODS.grv],()=>MODS.grv>0],['air','Air jump',()=>MODS.air?'ON':'OFF',()=>MODS.air],['fly','Fly',()=>MODS.fly?'ON':'OFF',()=>MODS.fly],['arm','Long arms',()=>modArm()+'x',()=>MODS.arm>0],['plat','Platforms',()=>MODS.plat?'ON':'OFF',()=>MODS.plat],['clip','Noclip',()=>MODS.clip?'ON':'OFF',()=>MODS.clip],['tp','Teleport',()=>MODS.tp?'ON':'OFF',()=>MODS.tp],['save','Save spot',()=>modSpot?'saved':'none',()=>false],['go','Go to spot',()=>modSpot?'ready':'none',()=>false],['voice','Voice',()=>VOICES[MODS.voice][0],()=>MODS.voice>0],['grap','Grapple',()=>MODS.grap?'ON':'OFF',()=>MODS.grap],['dash','Dash',()=>MODS.dash?'ON':'OFF',()=>MODS.dash],['bounce','Bouncy',()=>MODS.bounce?'ON':'OFF',()=>MODS.bounce],['trail','Trail',()=>MODS.trail?'ON':'OFF',()=>MODS.trail],['fire','Fireworks',()=>MODS.fire?'ON':'OFF',()=>MODS.fire]];
-
-// ---------- mod pack: every entry works on PC and VR ----------
-const ON=new Set(),PACK=new Map();let modPage=0,packBase=null,packLight=null;
-function pk(id,name,o){PACK.set(id,o);MOD_ROWS.push([id,name,()=>o.act?'GO':ON.has(id)?'ON':'OFF',()=>ON.has(id)])}
-const move=(id,name,run)=>pk(id,name,{run}),action=(id,name,act)=>pk(id,name,{act});
-const flat=()=>cam.getWorldDirection(V()).setY(0).normalize();
-// props = things the mods put in the world; spawned = the ones Monster mode can pick up
-const spawned=[],props=[];let hud=null,msgT=0,score=0,lava=0,paintT=0,rewind=null;const hist=[];
-const mat=c=>new THREE.MeshStandardMaterial({color:c,emissive:c,emissiveIntensity:0.25});
-const mesh=(geo,c,at)=>{const o=new THREE.Mesh(geo,mat(c));o.position.copy(at);scene.add(o);return o};
-const ahead=d=>cam.getWorldPosition(V()).addScaledVector(cam.getWorldDirection(V()),d);
-const near=(o,r)=>o.position.distanceTo(P.pos)<r;
-function prop(o,run,id){props.push({o,run,id});return o}
-function drop(id){for(let i=props.length-1;i>=0;i--)if(!id||props[i].id===id){scene.remove(props[i].o);const j=spawned.indexOf(props[i].o);if(j>=0)spawned.splice(j,1);props.splice(i,1)}}
-function say(text){if(!hud){const c=document.createElement('canvas');c.width=512;c.height=64;hud=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthTest:false,fog:false}));hud.scale.set(0.8,0.1,1);hud.renderOrder=999;scene.add(hud)}
-  const c=hud.material.map.image,x=c.getContext('2d');x.clearRect(0,0,512,64);x.fillStyle='#000a';x.fillRect(0,0,512,64);x.fillStyle='#fff';x.font='bold 34px sans-serif';x.textAlign='center';x.fillText(text,256,44);hud.material.map.needsUpdate=true;msgT=2.5}
-// a ball you (or your friends' grabbing hands) can knock around
-function kickBall(c,r,bounce,g){const o=mesh(new THREE.SphereGeometry(r,20,14),c,ahead(2)),v=V(),last=o.position.clone();spawned.push(o);
-  prop(o,dt=>{const moved=o.position.distanceTo(last);if(moved>0.01)v.copy(o.position).sub(last).divideScalar(dt);
-    v.y-=g*dt;o.position.addScaledVector(v,dt);
-    const n=[];MapCol.pushOut(o.position,r,n);for(let i=0;i<n.length;i+=3){const N=V(n[i],n[i+1],n[i+2]),d=v.dot(N);if(d<0)v.addScaledVector(N,-(1+bounce)*d)}
-    const away=o.position.clone().sub(P.pos);if(away.length()<r+0.45)v.addScaledVector(away.normalize(),30*dt).addScaledVector(P.vel,dt*8);
-    last.copy(o.position)},'balls')}
-action('soccer','Soccer ball',()=>kickBall(0xffffff,0.3,0.7,7));
-action('beach','Beach balloon',()=>kickBall(0xff5d8f,0.45,0.9,1.5));
-action('bowl','Bowling ball',()=>kickBall(0x222266,0.35,0.2,12));
-action('pad','Jump pad',()=>{const o=mesh(new THREE.CylinderGeometry(0.6,0.6,0.1,24),0x22c55e,ahead(2));o.position.y=hgt(o.position.x,o.position.z,o.position.y+1)+0.06;
-  prop(o,()=>{if(near(o,0.9)){P.vel.y=12;P.was=false;P.jumpT=0.3;sfxWhoosh(1)}})});
-let portals=[];
-action('portal','Portal (place 2)',()=>{if(portals.length>1){drop('portal');portals=[]}let wait=0;const o=mesh(new THREE.TorusGeometry(0.7,0.08,10,32),portals.length?0xff8800:0x2288ff,ahead(3));o.lookAt(cam.getWorldPosition(V()));portals.push(o);
-  prop(o,dt=>{wait-=dt;const other=portals[1-portals.indexOf(o)];if(other&&near(o,0.7)&&performance.now()>(o.userData.cool||0)){other.userData.cool=performance.now()+1500;modWarp=other.position.clone()}},'portal');say(portals.length<2?'Place the second portal':'Portals linked')});
-action('hole','Black hole',()=>{drop('hole');let t=8;const o=mesh(new THREE.SphereGeometry(0.5,24,16),0x14001f,ahead(6));
-  prop(o,dt=>{const d=o.position.clone().sub(P.pos);if((t-=dt)<=0){drop('hole');return}if(d.length()<25){P.vel.addScaledVector(d.normalize(),18*dt);P.vel.y+=GRAV*0.6*dt}for(const b of spawned)b.position.lerp(o.position,dt*0.6);o.scale.setScalar(1+Math.sin(t*9)*0.15)},'hole')});
-action('blast','Shockwave',()=>{for(const b of spawned){const d=b.position.clone().sub(P.pos);if(d.length()<12)b.position.addScaledVector(d.normalize(),0.6)}
-  const o=mesh(new THREE.TorusGeometry(1,0.05,8,48),0x7dd3fc,P.pos);o.rotation.x=PI/2;let t=0;prop(o,dt=>{t+=dt;o.scale.setScalar(1+t*14);if(t>0.6){scene.remove(o);o.visible=false}},'fx');P.vel.y=6});
-action('rewind','Time rewind',()=>{rewind=hist.splice(0);say('Rewinding...')});
-action('yoyo','Boomerang warp',()=>{const home=P.pos.clone();let t=5;const o=mesh(new THREE.OctahedronGeometry(0.3),0xfacc15,home);say('Back here in 5 seconds');prop(o,dt=>{o.rotation.y+=dt*4;if(o.visible&&(t-=dt)<=0){modWarp=home.clone();o.visible=false}},'fx')});
-function game_(id,name,start){pk(id,name,{start,end:()=>drop(id)})}
-function scatter(id,n,geo,c,hit){for(let i=0;i<n;i++){const x=P.pos.x+Math.random()*24-12,z=P.pos.z+Math.random()*24-12,y=hgt(x,z,P.pos.y+8);
-  const o=mesh(geo,c,V(x,(Number.isFinite(y)?y:P.pos.y)+0.6+(id==='rings'?Math.random()*4:0),z));prop(o,dt=>{o.rotation.y+=dt*3;if(o.visible&&near(o,0.9)){o.visible=false;hit()}},id)}}
-game_('coins','Coin hunt',()=>{score=0;scatter('coins',15,new THREE.TorusGeometry(0.22,0.08,8,20),0xffc400,()=>say('Coins '+(++score)+' / 15'))});
-game_('rings','Ring race',()=>{let n=0;const t0=performance.now();scatter('rings',8,new THREE.TorusGeometry(0.8,0.09,8,32),0x22d3ee,()=>say(++n<8?'Ring '+n+' / 8':'Finished in '+((performance.now()-t0)/1000).toFixed(1)+'s'))});
-game_('meteor','Meteor dodge',()=>{for(let i=0;i<6;i++){const o=mesh(new THREE.DodecahedronGeometry(0.4),0xff4d00,P.pos);const reset_=()=>o.position.set(P.pos.x+Math.random()*10-5,P.pos.y+8+Math.random()*8,P.pos.z+Math.random()*10-5);reset_();
-  prop(o,dt=>{o.position.y-=7*dt;if(near(o,0.7)){say('Hit!');P.vel.y=7;reset_()}else if(o.position.y<P.pos.y-4)reset_()},'meteor')}});
-game_('pet','Pet buddy',()=>{const o=mesh(new THREE.IcosahedronGeometry(0.2,1),0x34d399,P.pos);prop(o,dt=>{const t=performance.now()/500;o.position.lerp(V(P.pos.x+Math.cos(t)*1.2,P.pos.y+0.6+Math.sin(t*2)*0.2,P.pos.z+Math.sin(t)*1.2),Math.min(1,3*dt));o.rotation.y+=dt*2},'pet')});
-game_('ghost','Ghost clone',()=>{const o=mesh(new THREE.CapsuleGeometry?new THREE.CapsuleGeometry(0.3,0.5):new THREE.SphereGeometry(0.45),0xaaccff,P.pos);o.material.transparent=true;o.material.opacity=0.4;prop(o,()=>{const h=hist[Math.max(0,hist.length-60)];if(h)o.position.copy(h)},'ghost')});
-game_('balloon','Balloon ride',()=>{const o=new THREE.Group();[0xef4444,0x3b82f6,0xfacc15].forEach((c,i)=>{const b=new THREE.Mesh(new THREE.SphereGeometry(0.3,16,12),mat(c));b.position.set((i-1)*0.45,i===1?0.25:0,0);o.add(b)});scene.add(o);
-  prop(o,()=>{o.position.set(P.pos.x,P.pos.y+1.6,P.pos.z);P.vel.y=Math.max(P.vel.y,0.9)},'balloon')});
-move('lava','Floor is lava',dt=>{lava=P.gnd?lava+dt:0;if(lava>1){lava=0;say('Burned! Jump!');P.vel.y=9;P.jumpT=0.3;P.was=false}});
-move('climb','Spider climb',()=>{const n=handNormal(P.pos.x,P.pos.y,P.pos.z,R*SIZE+0.25,V());if(n&&Math.abs(n.y)<0.5)P.vel.y=3});
-move('paint','Air paint',dt=>{if((paintT-=dt)>0)return;paintT=0.06;const at=renderer.xr.isPresenting&&byHand[1]?byHand[1].grip.getWorldPosition(V()):ahead(2.5);
-  const o=mesh(trailGeo,new THREE.Color().setHSL((performance.now()/3000)%1,1,0.55).getHex(),at);prop(o,()=>{},'paint');if(props.length>400){scene.remove(props[0].o);props.shift()}});
-move('bridge','Sky bridge',()=>{if(P.vel.y<0.5&&!P.gnd&&Math.hypot(P.vel.x,P.vel.z)+(P.wv?P.wv.length():0)>1){const y=P.pos.y+(BODY_LIFT-R)*SIZE;const o=mesh(new THREE.BoxGeometry(0.5,0.05,0.5),0xa78bfa,V(P.pos.x,y-0.03,P.pos.z));let t=2;setPlat(3,P.pos.x,y,P.pos.z);
-  prop(o,dt=>{if((t-=dt)<0){scene.remove(o);o.visible=false}},'fx')}else setPlat(3)});
-function packScene(){}
-function packToggle(id){const o=PACK.get(id);if(o.act){o.act();return}
-  if(ON.has(id)){ON.delete(id);if(o.end)o.end();if(id==='bridge')setPlat(3)}else{ON.add(id);if(o.start)o.start()}
-  if(id==='monster'){MODS.arm=ON.has(id)?3:0;P.g.armMul=modArm()}}
-function packReset(){ON.clear();drop();portals=[];rewind=null;hist.length=0;if(hud)hud.visible=false;if(MOD_ROWS.length)setPlat(3)}
-function packStep(dt){
-  if(rewind){const h=rewind.pop();if(h){modWarp=h.clone();if(rewind.length)rewind.pop()}else rewind=null}
-  else{hist.push(P.pos.clone());if(hist.length>300)hist.shift()}
-  for(const id of ON){const o=PACK.get(id);if(o.run)o.run(dt)}
-  for(const p of props.slice())if(props.includes(p))p.run(dt);
-  if(hud){msgT-=dt;hud.visible=msgT>0;hud.position.copy(ahead(1.2));hud.position.y-=0.25}
-}
-pk('monster','MONSTER MODE',{});MOD_ROWS.unshift(MOD_ROWS.pop()); // first button on page 1
+// ---- accounts required: no sign-in, no play (the sign-in wall below covers the screen; these are the backup locks) ----
+{const _rpl=Element.prototype.requestPointerLock;if(_rpl)Element.prototype.requestPointerLock=function(...a){if(!myUid||sessAway)return;return _rpl.apply(this,a)};
+ if(navigator.xr&&navigator.xr.requestSession){const _rs=navigator.xr.requestSession.bind(navigator.xr);navigator.xr.requestSession=(...a)=>(myUid&&!sessAway)?_rs(...a):Promise.reject(new Error(sessAway?'Account opened on another device':'Sign in to play'))}}
 let stickOn=0; // 0 = no stick, 1 = mod stick (dark brown), 2 = manager stick (flashing neon; owners and managers). Off by default, saved on this device; the role is still checked in the database.
 try{const v=+localStorage.getItem('monkeStick');if(v===1||v===2)stickOn=v}catch(e){}
 let badgeOn=0; // 0 = no badge, 1 = owner badge, 2 = CC badge (on the chest). Which one you may wear comes from your role in the database: cc -> CC badge only, owner -> both.
 try{const v=+localStorage.getItem('monkeBadge');if(v===1||v===2)badgeOn=v}catch(e){}
-try{const sv=JSON.parse(localStorage.getItem('monkeCos')||'{}');if(sv.hat>=0&&sv.hat<hatDefs.length)cos.hat=sv.hat|0;if(sv.col>=0&&sv.col<COLS.length)cos.col=sv.col|0;if(typeof sv.fur==='number')cos.fur=(sv.fur===0xffffff&&!sv.fv2)?FUR_ORIG:sv.fur;if(sv.shirtv===2&&(sv.shirt===0||sv.shirt===1))cos.shirt=sv.shirt;cos.shirtv=2;cos.fv2=1;if(sv.cmic===1)cos.cmic=1}catch(e){}
+try{const sv=JSON.parse(localStorage.getItem('monkeCos')||'{}');if(sv.hat>=0&&sv.hat<hatDefs.length)cos.hat=sv.hat|0;if(sv.col>=0&&sv.col<COLS.length)cos.col=sv.col|0;if(typeof sv.fur==='number')cos.fur=(sv.fur===0xffffff&&!sv.fv2)?FUR_ORIG:sv.fur;if(sv.shirtv===2&&(sv.shirt===0||sv.shirt===1))cos.shirt=sv.shirt;cos.shirtv=2;cos.fv2=1;if(sv.cmic===1)cos.cmic=1;if(sv.cane===1&&!cos.cmic)cos.cane=1}catch(e){}
 const cosEl=document.createElement('div');cosEl.id='cos';
 cosEl.innerHTML='<b>Wardrobe</b><div id="hl"></div><div id="sl"></div><div id="cl"></div><b>Fur color</b><div id="fl"></div><small>Check yourself in the mirror!<br>Click outside this box to play.</small>';
 $('help').appendChild(cosEl);['click','mousedown'].forEach(ev=>cosEl.addEventListener(ev,e=>e.stopPropagation()));
 hatDefs.forEach((h,i)=>{const b=document.createElement('button');b.textContent=h[0];b.onclick=()=>{cos.hat=i;wearHat()};$('hl').appendChild(b)});
 {const b=document.createElement('button');b.id='shirtbtn';b.onclick=()=>{cos.shirt=cos.shirt?0:1;wearHat()};$('sl').appendChild(b)} // Shirt: normal wardrobe item (everyone has it)
 {const b=document.createElement('button');b.id='cmicbtn';b.onclick=()=>toggleCMic();$('sl').appendChild(b)} // Mic: normal wardrobe item (everyone has it)
+{const b=document.createElement('button');b.id='ccanebtn';b.onclick=()=>toggleCane();$('sl').appendChild(b)} // Candy Cane: normal wardrobe item (everyone has it)
 const shirtLabel=()=>'Shirt'+(shirtState==='fail'?' (file missing)':shirtState==='loading'&&cos.shirt?' (loading...)':'');
 COLS.forEach((c,i)=>{const d=document.createElement('span');d.className='sw';d.style.background='#'+c.toString(16).padStart(6,'0');d.onclick=()=>{cos.col=i;wearHat()};$('cl').appendChild(d)});
 const FURS=[FUR_ORIG,0xffffff,0xe8742a,0xd62f2f,0xff7eb6,0x9b59b6,0x3b7ddd,0x25c4e8,0x2ecc71,0xb6e63a,0xf6d32d,0x8a5a2b,0x2b2b2b,-1];
@@ -998,11 +1413,13 @@ FURS.forEach(v=>{const d=document.createElement('span');d.className='sw';d.datas
 const fp=document.createElement('input');fp.type='color';fp.value='#ff8800';fp.title='Custom fur color';fp.style.cssText='width:30px;height:26px;border:0;padding:0;vertical-align:middle;background:none';
 fp.oninput=()=>{cos.fur=parseInt(fp.value.slice(1),16);wearHat()};$('fl').appendChild(fp);
 const cmicLabel=()=>'Mic'+(micState==='fail'?' (file missing)':micState==='loading'&&cos.cmic?' (loading...)':'');
+const caneLabel=()=>'Candy Cane'+(caneState==='fail'?' (file missing)':caneState==='loading'&&cos.cane?' (loading...)':'');
 function wearHat(){
-  setHat(P.g,cos.hat,cos.col);setFur(P.g,cos.fur);setShirt(P.g,cos.shirt);setCMic(P.g,cos.cmic);netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic});
+  setHat(P.g,cos.hat,cos.col);setFur(P.g,cos.fur);setShirt(P.g,cos.shirt);setCMic(P.g,cos.cmic);setCane(P.g,cos.cane);netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic,cane:cos.cane});
   [...$('hl').children].forEach((b,i)=>b.classList.toggle('on',i===cos.hat));
   {const sb=$('shirtbtn');if(sb){sb.textContent=shirtLabel();sb.classList.toggle('on',cos.shirt===1)}}
   {const mb=$('cmicbtn');if(mb){mb.textContent=cmicLabel();mb.classList.toggle('on',cos.cmic===1)}}
+  {const cb=$('ccanebtn');if(cb){cb.textContent=caneLabel();cb.classList.toggle('on',cos.cane===1)}}
   [...$('cl').children].forEach((d,i)=>d.classList.toggle('on',i===cos.col));
   [...$('fl').children].forEach(d=>{if(d.dataset.v!==undefined)d.classList.toggle('on',+d.dataset.v===cos.fur)});
   try{localStorage.setItem('monkeCos',JSON.stringify(cos))}catch(e){}
@@ -1104,7 +1521,76 @@ function setCMic(g,on){
 // the Mic and the stick share the right hand, so wearing one puts the other away
 function toggleCMic(){
   cos.cmic=cos.cmic?0:1;
-  if(cos.cmic&&stickOn)setStickShow(0);
+  if(cos.cmic){cos.cane=0;if(stickOn)setStickShow(0)}
+  wearHat();
+}
+
+
+// ---------- Candy Cane cosmetic: candycane.glb, held in the right hand exactly like the Mic and the stick. Everyone owns it (no role needed). ----------
+// Same size / placement system as the stick: the model's longest side is stood up along the hand's forward direction, then CANE_ADJ places it (copy of STICK_ADJ).
+// If the cane sits wrong in the hand, nudge CANE_ADJ (s = scale, x/y/z = offset in gorilla units, rx/ry/rz = rotation in degrees).
+(async()=>{ // loads in the background (never blocks the game starting); GitHub Pages is case-sensitive so try a few names
+  const tryLoad=f=>new GLTFLoader().loadAsync(f).catch(()=>null);
+  let g=null;for(const f of ['Cosmetics/candycane.glb','Cosmetics/CANDYCANE.glb','Cosmetics/CandyCane.glb','candycane.glb','CANDYCANE.glb','CandyCane.glb']){g=await tryLoad(f);if(g)break}
+  if(!g||!g.scene){console.warn('candycane.glb not available - Cane skipped');caneState='fail';try{wearHat()}catch(e){}return}
+  caneState='ok';caneGltf=g;
+  try{P.g.caneOn=undefined;setCane(P.g,cos.cane);remotes.forEach(r=>{if(r.wantCane){r.g.caneOn=undefined;setCane(r.g,1)}});wearHat()}catch(e){console.warn('cane apply failed',e)}
+})();
+function caneHookOnTop(g){ // true when the curl of the cane is at the +Y end (the end that points away from the fist)
+  g.updateMatrixWorld(true);
+  const pts=[];
+  g.traverse(o=>{if(o.isMesh&&o.geometry&&o.geometry.attributes.position){const p=o.geometry.attributes.position;for(let i=0;i<p.count;i++)pts.push(V().fromBufferAttribute(p,i).applyMatrix4(o.matrixWorld))}});
+  if(pts.length<12)return true;
+  // The straight end sits on the shaft's line; the hook end curls away from it. Compare how far each end's centre is (sideways) from the middle of the cane.
+  pts.sort((a,b)=>a.y-b.y);
+  const k=Math.max(4,Math.round(pts.length*0.1)),ym=(pts[0].y+pts[pts.length-1].y)/2;
+  const cen=a=>({x:a.reduce((t,p)=>t+p.x,0)/a.length,z:a.reduce((t,p)=>t+p.z,0)/a.length});
+  const mid=cen(pts.slice().sort((a,b)=>Math.abs(a.y-ym)-Math.abs(b.y-ym)).slice(0,k)),lo=cen(pts.slice(0,k)),hi=cen(pts.slice(-k));
+  return Math.hypot(hi.x-mid.x,hi.z-mid.z)>=Math.hypot(lo.x-mid.x,lo.z-mid.z);
+}
+function makeCane(){
+  const src=clone(caneGltf.scene);
+  // the .glb also carries a leftover plain-white copy of the cane (no texture): keep only the striped meshes (if there are none, keep everything)
+  const hasMap=o=>(Array.isArray(o.material)?o.material:[o.material]).some(m=>m&&m.map);
+  let striped=0;src.traverse(o=>{if(o.isMesh&&hasMap(o))striped++});
+  if(striped){const junk=[];src.traverse(o=>{if(o.isMesh&&!hasMap(o))junk.push(o)});junk.forEach(o=>{if(o.parent)o.parent.remove(o)})}
+  src.updateMatrixWorld(true);
+  const box=new THREE.Box3().setFromObject(src),sz=box.getSize(V()),holder=new THREE.Group();
+  holder.add(src);
+  // Straight end in the fist, loop at the far end, pointing forward out of the hand.
+  const g=new THREE.Group();g.add(holder);g.rotation.z=-PI/2;
+  const f=CANE_LEN/Math.max(sz.x,sz.y,sz.z,1e-6);g.scale.setScalar(f); // same size as before
+  const w=new THREE.Group();w.add(g);
+  const tip=V().set(0.098,0,0).multiplyScalar(f).applyEuler(g.rotation); // the straight tip of the cane
+  const along=V().set(-0.299,-0.058,0).normalize().applyEuler(g.rotation); // from the straight tip toward the loop
+  g.position.copy(along).multiplyScalar(-0.22).sub(tip); // the fist holds the shaft a little way up from the straight tip
+  w.traverse(o=>{if(o.isMesh){o.frustumCulled=false;if(o.material&&Array.isArray(o.material))o.material=o.material.map(m=>m.clone());else if(o.material)o.material=o.material.clone()}}); // keeps the cane's own stripe texture
+  return w;
+}
+function caneApply(g){
+  const o=g&&g.caneObj;if(!o)return;const ws=o.userData.ws,a=CANE_ADJ;
+  o.scale.set(a.s/ws.x,a.s/ws.y,a.s/ws.z); // 1/ws cancels the wrist bone's world scale so the cane keeps a fixed size
+  o.position.set(a.x/ws.x,(0.06+a.y)/ws.y,a.z/ws.z);
+  o.rotation.set(a.rx*PI/180,a.ry*PI/180,a.rz*PI/180);
+}
+function setCane(g,on){
+  on=on?1:0;
+  if(!caneGltf||!g||!g.rig){if(g)g.caneOn=0;return}
+  if(g.caneOn===on&&(!on||g.caneObj))return;
+  if(g.caneObj){if(g.caneObj.parent)g.caneObj.parent.remove(g.caneObj);g.caneObj=null}
+  g.caneOn=on;
+  if(!on)return;
+  try{
+    const o=makeCane(),ws=g.rig.ws[1];
+    o.userData.ws=ws.clone();
+    g.rig.wrist[1].add(o);g.caneObj=o;
+    caneApply(g);
+  }catch(e){console.warn('cane setup failed',e);g.caneOn=0;g.caneObj=null}
+}
+// the Cane, the Mic and the stick all share the right hand, so wearing one puts the others away
+function toggleCane(){
+  cos.cane=cos.cane?0:1;
+  if(cos.cane){cos.cmic=0;if(stickOn)setStickShow(0)}
   wearHat();
 }
 
@@ -1120,7 +1606,7 @@ function badgeSpot(g){ // where the badge goes, measured once per gorilla in the
   const H=Math.max(0.3,_tgH.y),k=H/BADGE_REF_H,x=BADGE_POS.x*k,y=BADGE_POS.y*k;
   _tgO.set(x,y,H*2).applyMatrix4(grp.matrixWorld);_tgD.set(0,0,-1).transformDirection(grp.matrixWorld);
   _tgR.set(_tgO,_tgD);_tgR.far=H*4*grp.matrixWorld.getMaxScaleOnAxis();
-  const notProp=o=>{for(let n=o;n&&n!==g.model;n=n.parent)if(n===g.hatObj||n===g.stickObj||n===g.cmicObj)return false;return true};
+  const notProp=o=>{for(let n=o;n&&n!==g.model;n=n.parent)if(n===g.hatObj||n===g.stickObj||n===g.cmicObj||n===g.caneObj)return false;return true};
   const hit=_tgR.intersectObject(g.model,true).find(h=>notProp(h.object));
   let z=0.093*k;if(hit){grp.worldToLocal(_tgH.copy(hit.point));if(_tgH.z>0.05*k&&_tgH.z<0.13*k)z=_tgH.z} // body surface in front of the chest (ignore a hand/arm that happens to be in the way)
   return g.badgeSpot={x,y,z,k};
@@ -1142,14 +1628,16 @@ function setBadge(g,type){ // type: 0 none, 1 owner badge, 2 CC badge
 applyHeadphoneOffset();
 
 // ---------- multiplayer: ONE public lobby, WebRTC peer-to-peer via PeerJS ----------
+let myTok=null; // your Supabase login token: sent to the lobby server, which refuses anyone without a valid one
 const MAX_PLAYERS=10,PEEROPTS={host:'peerserver-fr27.onrender.com',port:443,path:'/peerjs',secure:true},BASE_ID='web_tag-server1'; // UNIQUE per repo: every copy of the game that uses the same BASE_ID shares the same servers
+const peerOpts=()=>({...PEEROPTS,token:myTok||'none'}); // the token goes only to our own broker (over TLS), never to other players
 let pubSlot=1,pubCode=''; // public lobbies: slot 1 is the original lobby, a full lobby sends you to the next slot; every public lobby has its own random 4-character code
 const PUB_SLOTS=30,genCode=()=>{const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let c='';for(let i=0;i<4;i++)c+=a[Math.floor(Math.random()*a.length)];return c};
 let HOST_ID=BASE_ID,roomCode=''; // HOST_ID = the lobby name; roomCode = private code you entered ('' = public lobby)
-const remotes=new Map(),alias=new Map(),_tv=V(),_X=V(1,0,0),_Z=V(0,0,1);let netT=0,netHeadPitch=0,netHeadRoll=0;
+const remotes=new Map(),alias=new Map(),bannedPeers=new Set(),_tv=V(),_X=V(1,0,0),_Z=V(0,0,1);let netT=0,netHeadPitch=0,netHeadRoll=0;
 const key_=id=>alias.get(id)||id,fl=a=>a.map(v=>Math.round(v*100)/100);
 const mpEl=document.createElement('div');mpEl.id='mp';
-mpEl.innerHTML='<div id="mptabs"><button id="tabLobby" class="on">Lobby</button><button id="tabNames">Names and codes</button></div><div id="paneLobby"><div id="mpstat">Connecting...</div><small>Public lobby by default, or enter a private code on the Names and codes tab (up to 10 players per room).</small><br>Game mode <select id="gm"><option value="free">Casual</option><option value="tag">Tag</option></select><div id="gmnote"></div><button id="micbtn"></button><button id="hearbtn"></button><button id="sfxbtn"></button></div><div id="paneNames" style="display:none"><b>Your name</b><br><input id="mpname" maxlength="14"><br><small>Shows on your chest.</small><br><br><b>Private code</b><br><input id="codein" maxlength="16" placeholder="room code"><br><button id="codego">Join</button> <button id="codepub">Public lobby</button><div id="codestat">Now in: Public lobby</div><small>Friends who type the same code play together.</small><br><br><b>Account</b><br><div id="acctStat">Sign up for a chance to get exclusive cosmetics!</div><div id="acctForm"><input id="acctEmail" type="email" autocomplete="email" placeholder="email"><br><input id="acctPass" type="password" autocomplete="current-password" placeholder="password"><br><button id="acctIn">Sign in</button><button id="acctUp">Sign up</button><button id="acctDiscord">Discord</button><button id="acctGoogle">Google</button></div><button id="acctOut" style="display:none">Sign out</button><small>Sign up to get a chance at exclusive cosmetics.</small></div>';
+mpEl.innerHTML='<div id="mptabs"><button id="tabLobby" class="on">Lobby</button><button id="tabNames">Names and codes</button></div><div id="paneLobby"><div id="mpstat">Connecting...</div><small>Public lobby by default, or enter a private code on the Names and codes tab (up to 10 players per room).</small><br>Game mode <select id="gm"><option value="free">Casual</option><option value="tag">Infection</option><option value="freeze">Freeze Tag</option></select><div id="gmnote"></div><button id="micbtn"></button><button id="hearbtn"></button><button id="sfxbtn"></button></div><div id="paneNames" style="display:none"><b>Your name</b><br><input id="mpname" maxlength="14"><br><small>Shows on your chest.</small><br><br><b>Private code</b><br><input id="codein" maxlength="16" placeholder="room code"><br><button id="codego">Join</button> <button id="codepub">Public lobby</button><div id="codestat">Now in: Public lobby</div><small>Friends who type the same code play together.</small><br><br><b>Account</b><br><div id="acctStat">Sign up for a chance to get exclusive cosmetics!</div><div id="acctForm"><input id="acctEmail" style="display:none" type="email" autocomplete="email" placeholder="email"><input id="acctPass" style="display:none" type="password" autocomplete="current-password" placeholder="password"><button id="acctIn" style="display:none">Sign in</button><button id="acctUp" style="display:none">Sign up</button><button id="acctDiscord">Discord</button><button id="acctGoogle">Google</button></div><button id="acctOut" style="display:none">Sign out</button><small>Sign up to get a chance at exclusive cosmetics.</small></div>';
 $('help').appendChild(mpEl);['click','mousedown'].forEach(ev=>mpEl.addEventListener(ev,e=>e.stopPropagation()));
 // ---- name filter: blocks slurs, hate and sexual words, including leetspeak / spacing / lookalike-letter tricks ----
 // Used for YOUR name (desktop box and VR keyboard) AND for every name received from other players, so a modded client can't push one through.
@@ -1196,7 +1684,7 @@ function chestSpot(g){ // where on the model the name goes, measured once per go
   // shoot a ray at the chest from the front to find exactly where the body surface is
   _tgO.set(0,cy,H*2).applyMatrix4(grp.matrixWorld);_tgD.set(0,0,-1).transformDirection(grp.matrixWorld);
   _tgR.set(_tgO,_tgD);_tgR.far=H*4*grp.matrixWorld.getMaxScaleOnAxis();
-  const notProp=o=>{for(let n=o;n&&n!==g.model;n=n.parent)if(n===g.hatObj||n===g.stickObj||n===g.cmicObj)return false;return true};
+  const notProp=o=>{for(let n=o;n&&n!==g.model;n=n.parent)if(n===g.hatObj||n===g.stickObj||n===g.cmicObj||n===g.caneObj)return false;return true};
   const hit=_tgR.intersectObject(g.model,true).find(h=>notProp(h.object));
   let z=0.12*H;if(hit){grp.worldToLocal(_tgH.copy(hit.point));z=_tgH.z}
   return g.chestSpot={y:cy,z:z+0.012*H,w:TAG_W*H};
@@ -1287,7 +1775,7 @@ $('mpname').addEventListener('input',()=>{if(nameBad($('mpname').value)){$('mpna
   P.g.group.remove(P.tag);P.tag=mkTag(myName(),P.g);P.g.group.add(P.tag);
   try{localStorage.setItem('monkeName',myName())}catch(e){}netSend({t:'n',name:myName()});if(!nameFromDb)saveUsername()});
 const okI=(v,n)=>Number.isInteger(v)&&v>=0&&v<n;
-function addRemote(id,name,hat,col,fur,stick,badge,shirt,cmic){
+function addRemote(id,name,hat,col,fur,stick,badge,shirt,cmic,cane){
   name=typeof name==='string'?name.slice(0,14):undefined;
   if(name&&nameBad(name))name='Monke'; // other players' names get the same filter
   let r=remotes.get(id);
@@ -1297,7 +1785,8 @@ function addRemote(id,name,hat,col,fur,stick,badge,shirt,cmic){
   if(typeof fur==='number'&&isFinite(fur))setFur(r.g,fur<0?-1:(fur&0xffffff));
   if(shirt!==undefined){r.wantShirt=shirt===1||shirt===true;setShirt(r.g,r.wantShirt)} // purely visual, so just trust the 0/1
   if(cmic!==undefined){r.wantCMic=cmic===1||cmic===true;setCMic(r.g,r.wantCMic)} // the Mic is purely visual too
-  if(stick!==undefined&&!equipCols){r.stick=stick===2?2:(stick===1||stick===true?1:0);r.badge=badge===1||badge===2?badge:0;if(r.role||OPEN_COSMETICS)roleApply(r.g,r.role,r.stick,r.badge,r.roles)} // fallback while the server columns don't exist yet (role still checked in the database)
+  if(cane!==undefined){r.wantCane=cane===1||cane===true;setCane(r.g,r.wantCane)} // so is the Candy Cane
+  if(stick!==undefined&&!equipCols){r.stick=stick===2?2:(stick===1||stick===true?1:0);r.badge=badge===1||badge===2?badge:0;if(r.role)roleApply(r.g,r.role,r.stick,r.badge,r.roles)} // fallback while the server columns don't exist yet (role still checked in the database)
   else if(stick!==undefined&&r.uid&&((stick===2?2:(stick===1||stick===true?1:0))!==(r.stick|0)||(badge===1||badge===2?badge:0)!==(r.badge|0)))refreshRemote(id); // what a client CLAIMS only triggers a re-check; what is shown (role, stick, badge) comes from the database
   return r;
 }
@@ -1510,17 +1999,20 @@ addEventListener('keydown',e=>{
 const finiteArr=(a,n)=>Array.isArray(a)&&a.length>=n&&a.slice(0,n).every(v=>typeof v==='number'&&isFinite(v));
 const finiteN=(v,d)=>typeof v==='number'&&isFinite(v)?v:d;
 function onData(id0,d){
-  if(!d||typeof d!=='object')return;
-  if(d.t==='hi'&&typeof d.id==='string'&&d.id&&d.id!==id0)alias.set(id0,d.id);
+  if(!d||typeof d!=='object')return;if(bannedPeers.has(id0))return;
+  if(d.t==='hi'&&typeof d.id==='string'&&d.id&&d.id!==id0&&id0===HOST_ID)alias.set(id0,d.id);
   const id=key_(id0);const rr=remotes.get(id);if(rr)rr.last=performance.now();
   const fromHost=isHostKey(id0); // game state / lobby control only counts when it comes from the lobby host
-  if(d.t==='hi'){const hr=addRemote(id,d.name,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt,d.cmic);hr.seq=Number.isFinite(d.seq)?d.seq:9999;setRemoteUid(id,d.uid);
+  if(d.t==='hi'){const hr=addRemote(id,d.name,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt,d.cmic,d.cane);hr.seq=Number.isFinite(d.seq)?d.seq:9999;setRemoteUid(id,id0);
     if(fromHost&&!roomCode&&typeof d.lc==='string'&&/^[A-Z0-9]{4}$/.test(d.lc)&&d.lc!==pubCode){pubCode=d.lc;updCount();paintCode()}}
   else if(d.t==='q'){const r=remotes.get(id);if(r&&Number.isFinite(d.seq))r.seq=d.seq}
-  else if(d.t==='c')addRemote(id,undefined,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt,d.cmic);
+  else if(d.t==='c')addRemote(id,undefined,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt,d.cmic,d.cane);
   else if(d.t==='n')addRemote(id,d.name);
   else if(d.t==='chat')chatRecv(id,d.m);
-  else if(d.t==='role'){if(remotes.has(id))setRemoteUid(id,d.uid)}
+  else if(d.t==='sb')snowRecv(id,d);
+  else if(d.t==='sbp')snowPopRecv(id,d);
+  else if(d.t==='sbh')snowHeldRecv(id,d);
+  else if(d.t==='role'){if(remotes.has(id))setRemoteUid(id,id0)}
   else if(d.t==='host'){ // only believed when the current host connection is gone (see claimHost)
     if(net&&![...net.conns].some(([k,c])=>c.open&&isHostKey(k))){net.hostKnown=true;alias.set(HOST_ID,id)}}
   else if(d.t==='g'){if(fromHost)applyGame(d)}
@@ -1529,7 +2021,7 @@ function onData(id0,d){
     else{ // public lobby full: move on to the next public lobby (it gets its own code)
       pubSlot=pubSlot%PUB_SLOTS+1;pubCode='';HOST_ID=roomId('');alias.clear();
       voiceCalls.forEach(v=>{try{v.call.close()}catch(e){}});voiceCalls.clear();
-      Object.assign(game,{ls:false,mode:'free',phase:'wait',winner:null,msg:'',hsEnd:0,overAt:0,modeLock:0});game.tagged.clear();game.eliminated.clear();refreshGM();
+      Object.assign(game,{ls:false,mode:'free',phase:'wait',winner:null,msg:'',hsEnd:0,overAt:0,modeLock:0});game.tagged.clear();game.eliminated.clear();game.frozen.clear();refreshGM();
       paintCode();setStat('Lobby full, finding another public lobby...');retryJoin(300)}}
   else if(d.t==='s'){
     if(!finiteArr(d.p,3)||!finiteArr(d.h,6))return; // ignore malformed packets instead of crashing the render loop
@@ -1537,7 +2029,6 @@ function onData(id0,d){
     if(!r.tp){r.pos.set(d.p[0],d.p[1],d.p[2]);r.ry=ry;r.h[0].set(d.h[0],d.h[1],d.h[2]);r.h[1].set(d.h[3],d.h[4],d.h[5])}
     const sc=finiteN(d.s,1);
     r.tp={p:d.p.slice(0,3),h:d.h.slice(0,6),r:ry,s:(sc>0.1&&sc<10)?sc:1,hp:finiteN(d.hp,0),hr:Math.max(-0.8,Math.min(0.8,finiteN(d.hr,0)))}}
-  else if(d.t==='grab'||d.t==='drop')grabRecv(id,d);
   else if(d.t==='peers'&&net){
     if(!fromHost||!Array.isArray(d.ids))return;
     if(Number.isFinite(d.seq)&&net.seq===9999){net.seq=d.seq;netSend({t:'q',seq:d.seq})}
@@ -1548,7 +2039,7 @@ function wire(c){
   c.on('open',()=>{
     if(net&&net.host&&[...net.conns.values()].filter(x=>x.open&&x!==c).length+1>=MAX_PLAYERS){   // lobby full: turn the newcomer away
       c.rejected=true;if(net.conns.get(id)===c)net.conns.delete(id);c.send({t:'full'});setTimeout(()=>{try{c.close()}catch(e){}},500);return}
-    c.send({t:'hi',id:net.peer.id,lc:(net.host&&!roomCode)?pubCode:undefined,seq:net.seq,name:myName(),hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic,uid:myUid});
+    c.send({t:'hi',id:net.peer.id,lc:(net.host&&!roomCode)?pubCode:undefined,seq:net.seq,name:myName(),hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic,cane:cos.cane,uid:myUid});
     if(net&&net.host)c.send({t:'peers',seq:net.n++,ids:[...net.conns.keys()].filter(k=>k!==id&&net.conns.get(k).open)});
     if(net&&net.host)c.send(gameState())});
   c.on('data',d=>{if(!c.rejected)onData(id,d)});
@@ -1566,7 +2057,7 @@ function claimHost(){
   net.hostKnown=false;
   setTimeout(()=>{
     if(HOST_ID!==hid||!net||net.host||net.hostKnown||[...net.conns.keys()].some(isHostKey))return;
-    const hp=new Peer(hid,PEEROPTS);keepBroker(hp);
+    const hp=new Peer(hid,peerOpts());keepBroker(hp);
     hp.on('open',()=>{if(hp._claimed)return;hp._claimed=1;if(!net||HOST_ID!==hid){hp.destroy();return}net.host=true;net.hostPeer=hp;if(!roomCode&&!pubCode)pubCode=genCode();
       net.n=Math.max(net.seq,...[...remotes.values()].map(r=>r.seq===undefined||r.seq===9999?0:r.seq))+1;hp.on('connection',wire);updCount();netSend({t:'host'})});
     hp.on('error',e=>{if(e.type==='unavailable-id'){hp.destroy();setTimeout(()=>{if(HOST_ID===hid&&net&&!net.host&&!net.hostKnown)connectTo(hid)},1500)}});
@@ -1587,20 +2078,22 @@ function resetNet(){
 }
 // the free PeerJS broker drops idle/backgrounded tabs. When that happens the lobby name is released and new players
 // would start a second, separate lobby, so always try to reconnect to the broker.
-function keepBroker(p){p.on('disconnected',()=>setTimeout(()=>{if(!p.destroyed&&p.disconnected){try{p.reconnect()}catch(e){}}},1000))}
+function keepBroker(p){p.on('open',()=>{p._rc=0});p.on('disconnected',()=>{p._rc=(p._rc||0)+1;setTimeout(()=>{if(!p.destroyed&&p.disconnected){try{if(myTok&&p.options)p.options.token=myTok;p.reconnect()}catch(e){}}},Math.min(30000,1000*2**Math.min(p._rc,5)))})} // retries back off (1s, 2s, 4s... up to 30s) so a refused login doesn't hammer the server
 function joinLobby(){
+  if(!myUid||!myTok){setStat('Sign in to play');return} // accounts required
+  if(sessAway){setStat('Account opened on another device');return} // only one device per account can be in a lobby
   if(afk.kicked)return; // kicked for being AFK: stay offline until you move again
   if(amBanned()){setStat('This account is banned from multiplayer');return}
   if(!window.Peer){setStat('Multiplayer library failed to load');return}
   if(net)return;
   const myHost=HOST_ID,stale=()=>HOST_ID!==myHost; // the player may switch servers while a connection attempt is still pending
   setStat('Connecting...');
-  const p=new Peer(myHost,PEEROPTS);keepBroker(p);
+  const p=new Peer(myHost,peerOpts());keepBroker(p);
   p.on('open',()=>{if(stale()){try{p.destroy()}catch(x){}return}if(net&&net.peer===p)return;net={peer:p,conns:new Map(),host:true,seq:0,n:1};if(!roomCode&&!pubCode)pubCode=genCode();p.on('connection',wire);updCount();paintCode()});
   p.on('error',e=>{
     if(stale()){try{p.destroy()}catch(x){}return}
     if(e.type==='unavailable-id'){
-      resetNet();try{p.destroy()}catch(x){}const g=new Peer(undefined,PEEROPTS);keepBroker(g);
+      resetNet();try{p.destroy()}catch(x){}const g=new Peer(undefined,peerOpts());keepBroker(g);
       g.on('open',()=>{if(stale()){try{g.destroy()}catch(x){}return}if(net&&net.peer===g)return;net={peer:g,conns:new Map(),host:false,seq:9999,n:0};g.on('connection',wire);connectTo(myHost);updCount()});
       g.on('error',e2=>{
         if(stale()){try{g.destroy()}catch(x){}return}
@@ -1644,7 +2137,7 @@ function netTick(dt){
   remotes.forEach((r,id)=>{if(now-r.last>15000){net.conns.forEach((c,k)=>{if(key_(k)===id){try{c.close()}catch(e){}net.conns.delete(k);if(isHostKey(k)&&!net.host)claimHost()}});dropRemote(id)}});
   netT-=dt;if(netT>0||!net.conns.size)return;netT=1/15;
   const g=P.g.group,a=P.g.rig.wrist[0].getWorldPosition(V()),b=P.g.rig.wrist[1].getWorldPosition(V());
-  netSend({t:'s',p:fl([g.position.x,g.position.y,g.position.z]),r:Math.round(g.rotation.y*100)/100,h:fl([a.x,a.y,a.z,b.x,b.y,b.z]),s:ON.has('monster')?2.2:SIZE,hp:Math.round(netHeadPitch*100)/100,hr:Math.round(netHeadRoll*100)/100});
+  netSend({t:'s',p:fl([g.position.x,g.position.y,g.position.z]),r:Math.round(g.rotation.y*100)/100,h:fl([a.x,a.y,a.z,b.x,b.y,b.z]),s:SIZE,hp:Math.round(netHeadPitch*100)/100,hr:Math.round(netHeadRoll*100)/100});
 }
 // ---------- names and codes tab: enter a private code to play in your own lobby ----------
 const cleanCode=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,16);
@@ -1659,7 +2152,7 @@ function switchRoom(code){
   clearTimeout(joinTimer);resetNet();alias.clear();
   voiceCalls.forEach(v=>{try{v.call.close()}catch(e){}});voiceCalls.clear();
   HOST_ID=roomId(code);
-  Object.assign(game,{ls:false,mode:'free',phase:'wait',winner:null,msg:'',hsEnd:0,overAt:0,modeLock:0});game.tagged.clear();game.eliminated.clear();refreshGM();
+  Object.assign(game,{ls:false,mode:'free',phase:'wait',winner:null,msg:'',hsEnd:0,overAt:0,modeLock:0});game.tagged.clear();game.eliminated.clear();game.frozen.clear();refreshGM();
   paintCode();setStat('Connecting to '+lobbyLabel()+'...');joinLobby();
 }
 // ---------- start code: start the game in your private lobby instead of a public one ----------
@@ -1706,7 +2199,7 @@ function hasRole(role,roles,primary){return role===primary||(Array.isArray(roles
 function roleStamp(e){return (e&&e.role||'player')+'|'+roleList(e&&e.role,e&&e.roles).sort().join(',')}
 function roleApply(g,role,show,badge,roles=[]){
   if(!g)return;const grants=roleList(role,roles);role=role==='mod'||role==='owner'||role==='manager'||role==='cc'||role==='banned'?role:'player';
-  const isBan=grants.includes('banned'),isOwner=!isBan&&(OPEN_COSMETICS||grants.includes('owner')),isManager=!isBan&&grants.includes('manager'),isMod=!isBan&&(grants.includes('mod')||isOwner),isCC=!isBan&&(grants.includes('cc')||isOwner); // banned: no stick, no badge, nothing
+  const isBan=grants.includes('banned'),isOwner=!isBan&&grants.includes('owner'),isManager=!isBan&&grants.includes('manager'),isMod=!isBan&&(grants.includes('mod')||isOwner),isCC=!isBan&&(grants.includes('cc')||isOwner); // banned: no stick, no badge, nothing
   const mode=(isOwner||isManager)&&show===2?2:(isMod&&show===1?1:0),want=mode>0,bmode=isOwner?((badge===1||badge===2)?badge:0):(isCC&&badge===2?2:0),key=grants.sort().join(',')+mode+'b'+bmode; // secondary roles grant their own cosmetic independently; owner retains all permissions
   if(g.roleShown===key)return;g.roleShown=key;
   setStick(g,want);
@@ -1763,14 +2256,14 @@ async function loadOutfit(uid){
 }
 // What a player may wear is decided by the DATABASE, never by their client: role + equipped stick/badge live in public.profiles,
 // and a trigger there (exclusive_cosmetics_server.sql) clamps stick/badge to what their role allows and blocks self-promotion.
-let equipCols=!OPEN_COSMETICS; // false = the profiles table has no stick/badge columns yet (exclusive_cosmetics_server.sql not run): fall back to the old behaviour so cosmetics still show
+let equipCols=true; // false = the profiles table has no stick/badge columns yet (exclusive_cosmetics_server.sql not run): fall back to the old behaviour so cosmetics still show
 async function fetchEquip(uid,fresh){
   const none={role:'player',roles:[],stick:0,badge:0};
   if(!sb||typeof uid!=='string'||!UUID_RE.test(uid))return none;
   const c=roleCache.get(uid);if(!fresh&&c&&performance.now()-c.t<300000)return c;
   try{
     let r=await sb.from('profiles').select('role,roles,stick,badge').eq('id',uid).maybeSingle();
-    if(!r.error&&!OPEN_COSMETICS)equipCols=true;
+    if(!r.error)equipCols=true;
     else{r=await sb.from('profiles').select('role,roles').eq('id',uid).maybeSingle(); // stick/badge columns not created yet: still read the role
       if(!r.error&&equipCols){equipCols=false;console.warn('profiles.stick/badge columns are missing - run exclusive_cosmetics_server.sql in Supabase. Using the old client-side sync until then.')}}
     if(r.error)return none;
@@ -1781,7 +2274,6 @@ async function fetchEquip(uid,fresh){
 async function fetchRole(uid,fresh){return roleStamp(await fetchEquip(uid,fresh))}
 // save what you are wearing to your account; the server keeps only what your role allows and tells us what it kept
 async function saveEquip(){
-  if(OPEN_COSMETICS)return; // exclusive build: stick/badge stay on this device and go to other players over the connection
   if(!sb||!myUid||sessAway)return;
   const uid=myUid;
   try{
@@ -1796,18 +2288,23 @@ async function saveEquip(){
   }catch(e){}
   roleCache.delete(uid);
 }
-async function refreshRemote(id){ // re-read this player's role + equipped stick/badge from the database and show exactly that
-  const r=remotes.get(id);if(!r||!r.uid)return;
+function banPeer(peer){bannedPeers.add(peer);if(net){const c=net.conns.get(peer);if(c){try{c.close()}catch(e){}net.conns.delete(peer)}}
+  [...remotes].forEach(([k,r])=>{if(r.peer===peer){const v=voiceCalls.get(k);if(v){try{v.call.close()}catch(e){}voiceCalls.delete(k)}dropRemote(k)}})}
+async function refreshRemote(id){ // ask the lobby server who this connection REALLY is (never what the player claims)
+  const r=remotes.get(id);if(!r||!r.peer)return;
   const now=performance.now();
   if(r.refAt&&now-r.refAt<1500){clearTimeout(r.refT);r.refT=setTimeout(()=>{r.refAt=0;refreshRemote(id)},1600);return}
-  r.refAt=now;const uid=r.uid,e=await fetchEquip(uid,true),rr=remotes.get(id);
-  if(rr&&rr.uid===uid){rr.role=e.role;rr.roles=e.roles;if(equipCols){rr.stick=e.stick;rr.badge=e.badge}roleApply(rr.g,e.role,rr.stick|0,rr.badge|0,e.roles)}
+  r.refAt=now;const peer=r.peer;let w=null;
+  try{const res=await fetch('https://'+PEEROPTS.host+'/who/'+encodeURIComponent(peer),{cache:'no-store'});if(res.ok)w=await res.json()}catch(e){}
+  const rr=remotes.get(id);if(!rr||rr.peer!==peer)return;
+  if(!w){if((rr.whoTry|0)<3){rr.whoTry=(rr.whoTry|0)+1;clearTimeout(rr.refT);rr.refT=setTimeout(()=>{rr.refAt=0;refreshRemote(id)},2000)}return}
+  if(w.banned){banPeer(peer);return}
+  rr.uid=typeof w.uid==='string'?w.uid:null;rr.role=w.role||'player';rr.roles=Array.isArray(w.roles)?w.roles:[];rr.stick=+w.stick|0;rr.badge=+w.badge|0;
+  roleApply(rr.g,rr.role,rr.stick,rr.badge,rr.roles);
 }
-async function setRemoteUid(id,uid){
-  const r=remotes.get(id);if(!r)return;
-  if(typeof uid!=='string'||!UUID_RE.test(uid)){r.uid=null;r.role='player';r.roles=[];if(!OPEN_COSMETICS){r.stick=0;r.badge=0}roleApply(r.g,'player',r.stick|0,r.badge|0,[]);return} // signed out / no account
-  if(r.uid===uid)return;r.uid=uid;r.refAt=0;
-  await refreshRemote(id);
+function setRemoteUid(id,peer){ // the uid a client CLAIMS is never used: the lobby server says who this connection really is
+  const r=remotes.get(id);if(!r||!peer)return;
+  r.peer=peer;refreshRemote(id);
 }
 const vrAcct={email:'',pass:'',msg:''}; // sign-in from inside the VR menu (the desktop account box can't be seen in VR)
 async function vrSign(up){
@@ -1821,10 +2318,10 @@ async function vrSign(up){
 async function setStickShow(v){
   if(amBanned())return;
   stickOn=v===2?2:(v?1:0);try{localStorage.setItem('monkeStick',String(stickOn))}catch(e){}
-  if(stickOn&&cos.cmic){cos.cmic=0;setCMic(P.g,0);try{localStorage.setItem('monkeCos',JSON.stringify(cos))}catch(e){}} // one thing in the right hand at a time
+  if(stickOn&&(cos.cmic||cos.cane)){cos.cmic=0;cos.cane=0;setCMic(P.g,0);setCane(P.g,0);try{localStorage.setItem('monkeCos',JSON.stringify(cos))}catch(e){}} // one thing in the right hand at a time
   roleApply(P.g,myRole,stickOn,badgeOn,myRoles);
   await saveEquip();roleApply(P.g,myRole,stickOn,badgeOn,myRoles); // the server decides what you may wear
-  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic}); // others re-read it from the database
+  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic,cane:cos.cane}); // others re-read it from the database
 }
 function discordName(u){const m=(u&&u.user_metadata)||{};if(String(m.iss||'').includes('google'))return null; // don't show a Google account's real name on screen
   return (m.custom_claims&&m.custom_claims.global_name)||m.full_name||m.name||null} // Discord logins carry their name here; email logins have none, so the box falls back to the email
@@ -1833,7 +2330,7 @@ async function setBadgeShow(v){
   badgeOn=v===1||v===2?v:0;try{localStorage.setItem('monkeBadge',String(badgeOn))}catch(e){}
   roleApply(P.g,myRole,stickOn,badgeOn,myRoles);
   await saveEquip();roleApply(P.g,myRole,stickOn,badgeOn,myRoles);
-  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic});
+  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic,cane:cos.cane});
 }
 let acctDbg=''; // small status shown after "Signed in" on PC: what the server says you may wear / whether saving worked
 function showDbg(m){acctDbg=m;const st=$('acctStat');if(st&&myUid)st.textContent='Signed in: '+acctLabel+(m?'  ['+m+']':'');console.log('[cosmetics]',m)}
@@ -1850,7 +2347,7 @@ function paintAcct(user,name){
 }
 // ---- one device per account: the newest sign-in is the active one; an older device gets one friendly prompt (needs profiles.active_session, see the SQL) ----
 const mySess=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Math.random()).slice(2)+Date.now();
-let sessAway=false,sessFor=null,sessReady=false;
+var sessAway=false,sessFor=null,sessReady=false;
 function sessSync(u){
   if(!u){sessFor=null;sessAway=false;sessReady=false;sessHide();return}
   if(sessFor===u.id||sessAway)return;
@@ -1866,6 +2363,10 @@ function sessSeen(v){ // another device took over this account?
   if(!sessFor||!sessReady||sessAway||!v||v===mySess)return;
   sessAway=true;
   try{roleApply(P.g,'player',0,0,[])}catch(e){}
+  try{clearTimeout(joinTimer);resetNet()}catch(e){} // leave the lobby so this device can't keep playing
+  try{const xs=renderer.xr.getSession&&renderer.xr.getSession();if(xs)xs.end()}catch(e){}
+  try{setPlay(false)}catch(e){}
+  try{setStat('Account opened on another device')}catch(e){}
   sessShow();
 }
 async function sessPoll(){
@@ -1874,7 +2375,8 @@ async function sessPoll(){
 }
 async function sessTake(){
   sessAway=false;sessHide();await sessClaim();
-  try{const {data}=await sb.auth.getSession();onAuth(data.session)}catch(e){}
+  try{const {data}=await sb.auth.getSession();await onAuth(data.session)}catch(e){}
+  try{if(!net)joinLobby()}catch(e){}
 }
 function sessHide(){const el=document.getElementById('sessPop');if(el)el.style.display='none'}
 function sessShow(){
@@ -1883,28 +2385,70 @@ function sessShow(){
   let el=document.getElementById('sessPop');
   if(!el){
     el=document.createElement('div');el.id='sessPop';
-    el.style.cssText='position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:99999;background:#1f2430;color:#fff;border:2px solid #ffd54a;border-radius:14px;padding:14px 18px;max-width:92vw;font:15px sans-serif;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.6)';
-    const b='border:0;border-radius:8px;padding:8px 14px;margin:0 4px;font:inherit;cursor:pointer;color:#fff;';
-    el.innerHTML='<div style="margin-bottom:10px">Your account was opened on another device.<br>Want to play here instead?</div><button id="sessYes" style="'+b+'background:#3ecf6a;color:#000">Play here</button><button id="sessNo" style="'+b+'background:#555">Not now</button>';
+    el.style.cssText='position:fixed;inset:0;z-index:2147483001;display:flex;align-items:center;justify-content:center;background:rgba(13,17,23,.92);color:#fff;font:16px system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box';
+    el.innerHTML='<div style="max-width:420px"><div style="font-size:20px;margin-bottom:10px">Your account was opened on another device</div><div style="margin-bottom:18px;color:#ccc">Only one device or tab can play at a time. Play here instead?</div><button id="sessYes" style="border:0;border-radius:10px;padding:12px 22px;font:inherit;font-weight:700;cursor:pointer;background:#3ecf6a;color:#000">Play here</button></div>';
     document.body.appendChild(el);
+    ['keydown','keyup','keypress','mousedown','mouseup','pointerdown','pointerup','touchstart','touchend','wheel'].forEach(ev=>el.addEventListener(ev,e=>e.stopPropagation())); // the game must not hear taps made on this screen
     document.getElementById('sessYes').addEventListener('click',sessTake);
-    document.getElementById('sessNo').addEventListener('click',sessHide);
   }
-  el.style.display='';
+  el.style.display='flex';
 }
+// ---------- sign-in wall: you need an account to play ----------
+let wallEl=null,wallWait=null,authWas=false;
+function authWall(signedIn){
+  if(!wallEl){
+    const st=document.createElement('style');
+    st.textContent="#authwall{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:#0d1117;overflow-y:auto;touch-action:pan-y;-webkit-user-select:text;user-select:text;font-family:'Press Start 2P',Pixelify,WebTag,system-ui,sans-serif;color:#fff;text-align:center}"+
+    "#authwall .wbox{width:min(420px,92vw);box-sizing:border-box;padding:24px 20px;margin:auto}"+
+    "#authwall .wt{font-size:28px;color:#ffd54a;margin-bottom:14px}#authwall .ws{font-size:13px;line-height:1.7;margin-bottom:16px;color:#ddd}"+
+    "#authwall input{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:14px;border:3px solid #f59e0b;border-radius:10px;background:#111;color:#fff;font-size:16px;font-family:system-ui,sans-serif;outline:none;-webkit-user-select:text;user-select:text}"+
+    "#authwall .wrow{display:flex;gap:8px;margin:8px 0}#authwall button{flex:1;padding:14px 8px;border:0;border-radius:10px;font:13px 'Press Start 2P',Pixelify,WebTag,sans-serif;cursor:pointer;color:#000;background:#ffd54a}"+
+    "#authwall button:disabled{opacity:.5}#authwall #wUp{background:#3ecf6a}#authwall #wDc{background:#5865f2;color:#fff}#authwall #wGg{background:#fff}"+
+    "#authwall .wor{color:#888;font-size:11px;margin:10px 0}#authwall .wm{font-size:11px;line-height:1.7;color:#ffd54a;min-height:18px;margin-top:10px}";
+    document.head.appendChild(st);
+    wallEl=document.createElement('div');wallEl.id='authwall';
+    wallEl.innerHTML='<div class="wbox"><div class="wt">WEB TAG</div><div class="ws">Sign in with Discord or Google<br>to play</div>'+
+      '<div id="wCheck" class="wm">Checking login...</div>'+
+      '<div id="wForm" style="display:none"><input id="wEmail" style="display:none" type="email" placeholder="Email" autocomplete="email" autocapitalize="off" spellcheck="false"><input id="wPass" style="display:none" type="password" placeholder="Password" autocomplete="current-password">'+
+      '<div class="wrow" style="display:none"><button id="wIn">Sign in</button><button id="wUp">Sign up</button></div>'+
+      '<div class="wrow"><button id="wDc">Discord</button><button id="wGg">Google</button></div></div><div id="wMsg" class="wm"></div></div>';
+    document.body.appendChild(wallEl);
+    // the game must not hear typing or taps made on the wall
+    ['keydown','keyup','keypress','mousedown','mouseup','click','pointerdown','pointerup','touchstart','touchend','wheel'].forEach(ev=>wallEl.addEventListener(ev,e=>e.stopPropagation()));
+    const $w=id=>wallEl.querySelector('#'+id),msg=t=>{$w('wMsg').textContent=t},btns=[...wallEl.querySelectorAll('button')];
+    const busy=v=>btns.forEach(b=>b.disabled=v),creds=()=>({email:$w('wEmail').value.trim(),password:$w('wPass').value});
+    const run=async fn=>{if(!sb){msg('Accounts failed to load. Refresh the page.');return}busy(true);msg('');try{await fn()}catch(e){msg('Something went wrong. Try again.')}busy(false)};
+    $w('wIn').addEventListener('click',()=>run(async()=>{const c=creds();if(!c.email||!c.password){msg('Enter your email and password');return}const {error}=await sb.auth.signInWithPassword(c);if(error)msg(error.message)}));
+    $w('wUp').addEventListener('click',()=>run(async()=>{const c=creds();if(!c.email||!c.password){msg('Enter an email and a password');return}const {data,error}=await sb.auth.signUp(c);if(error)msg(error.message);else if(!data.session)msg('Check your email to confirm, then sign in')}));
+    const oauth=provider=>run(async()=>{const {error}=await sb.auth.signInWithOAuth({provider,options:{redirectTo:location.origin+location.pathname}});if(error)msg(error.message)});
+    $w('wDc').addEventListener('click',()=>oauth('discord'));$w('wGg').addEventListener('click',()=>oauth('google'));
+    ['wEmail','wPass'].forEach(id=>$w(id).addEventListener('keydown',e=>{if(e.key==='Enter')$w('wIn').click()}));
+    // if the login check never answers, show the form anyway
+    wallWait=setTimeout(()=>{$w('wCheck').style.display='none';$w('wForm').style.display='block';if(!sb)msg('Accounts failed to load. Refresh the page.')},6000);
+  }
+  if(signedIn){clearTimeout(wallWait);wallEl.style.display='none';const pw=wallEl.querySelector('#wPass');if(pw)pw.value='';return}
+  wallEl.style.display='flex';
+  if(authWall.first){authWall.first=false;return} // very first call: stay on "Checking login..." until Supabase answers
+  clearTimeout(wallWait);wallEl.querySelector('#wCheck').style.display='none';wallEl.querySelector('#wForm').style.display='block';
+  // signed out while playing: leave pointer lock and VR
+  try{if(document.pointerLockElement)document.exitPointerLock()}catch(e){}
+  try{const ss=renderer.xr.getSession&&renderer.xr.getSession();if(ss)ss.end().catch(()=>{})}catch(e){}
+}
+authWall.first=true;authWall(false); // starts covered until we know whether you're signed in
 async function onAuth(session){
-  const u=session&&session.user;myUid=u?u.id:null;sessSync(u);
+  const u=session&&session.user;myUid=u?u.id:null;myTok=u&&session.access_token?session.access_token:null;authWall(!!u);sessSync(u);
   const eq=u?await fetchEquip(u.id,true):{role:'player',roles:[],stick:0,badge:0};
-  myRole=eq.role;myRoles=roleList(eq.role,eq.roles);if(equipCols){stickOn=eq.stick;badgeOn=eq.badge}else if(!u&&!OPEN_COSMETICS){stickOn=0;badgeOn=0} // your equipped stick/badge are stored on your account, not on this device
+  myRole=eq.role;myRoles=roleList(eq.role,eq.roles);if(equipCols){stickOn=eq.stick;badgeOn=eq.badge}else if(!u){stickOn=0;badgeOn=0} // your equipped stick/badge are stored on your account, not on this device
   if(amBanned()){stickOn=0;badgeOn=0}document.body.classList.toggle('banned',amBanned());
-  roleApply(P.g,myRole,stickOn,badgeOn,myRoles);paintAcct(u,u&&discordName(u));if(u)showDbg('server: role '+myRole+(myRoles.length>1?' + '+myRoles.filter(x=>x!==myRole).join(','):'')+(equipCols?', stick '+eq.stick+', badge '+eq.badge:(OPEN_COSMETICS?', all cosmetics unlocked':', stick/badge columns MISSING - run exclusive_cosmetics_server.sql')));if(u){loadOutfit(u.id);syncUsername(u.id)}
+  roleApply(P.g,myRole,stickOn,badgeOn,myRoles);paintAcct(u,u&&discordName(u));if(u)showDbg('server: role '+myRole+(myRoles.length>1?' + '+myRoles.filter(x=>x!==myRole).join(','):'')+(equipCols?', stick '+eq.stick+', badge '+eq.badge:', stick/badge columns MISSING - run exclusive_cosmetics_server.sql'));if(u){loadOutfit(u.id);syncUsername(u.id)}
   netSend({t:'role',uid:myUid});
   if(amBanned()){ // kick from multiplayer: close the menu, drop every connection, and stay offline
     try{setMenu(false)}catch(e){}
     try{clearTimeout(joinTimer);resetNet()}catch(e){}
     setStat('This account is banned from multiplayer');
-  }else if(!net&&wasBanned){try{joinLobby()}catch(e){}}
-  wasBanned=amBanned();LB.sig=''; // repaint the leaderboard (red + BANNED)
+  }else if(!u){try{clearTimeout(joinTimer);resetNet()}catch(e){}setStat('Sign in to play');
+  }else if(!net&&(wasBanned||!authWas)){try{joinLobby()}catch(e){}} // connect right after signing in
+  wasBanned=amBanned();authWas=!!u;LB.sig=''; // repaint the leaderboard (red + BANNED)
 }
 if(sb){
   ['acctEmail','acctPass'].forEach(i=>['keydown','keyup'].forEach(ev=>$(i).addEventListener(ev,e=>{e.stopPropagation();if(ev==='keydown'&&e.key==='Enter')$('acctIn').click()})));
@@ -1954,22 +2498,6 @@ const voiceCalls=new Map(); // peer id -> {call,gain,el}
 const resumeAudio=()=>{if(audioCtx.state!=='running')audioCtx.resume().catch(()=>{})};
 ['pointerdown','click','keydown','touchstart'].forEach(ev=>addEventListener(ev,resumeAudio));
 renderer.xr.addEventListener('sessionstart',resumeAudio);
-// ---------- voice changer: pitch shifter between your mic and what others hear ----------
-const voiceFx=audioCtx.createGain();voiceFx.connect(outGain);
-const PITCH_SRC=`registerProcessor('pitch',class extends AudioWorkletProcessor{
-  static get parameterDescriptors(){return[{name:'ratio',defaultValue:1,automationRate:'k-rate'}]}
-  constructor(){super();this.b=new Float32Array(8192);this.w=0;this.p=0}
-  process(i,o,pm){const x=i[0]&&i[0][0],out=o[0],y=out[0],r=pm.ratio[0],W=2048,b=this.b;
-    for(let n=0;n<y.length;n++){b[this.w]=x?x[n]:0;
-      if(r===1)y[n]=b[this.w];else{this.p=(this.p+(1-r)/W+1)%1;let v=0;
-        for(let t=0;t<2;t++){const p=(this.p+t*0.5)%1,at=(this.w-p*W-1+8192)%8192,j=at|0,f=at-j,g=Math.sin(Math.PI*p);v+=(b[j]*(1-f)+b[(j+1)%8192]*f)*g*g}
-        y[n]=v}
-      this.w=(this.w+1)%8192}
-    for(let c=1;c<out.length;c++)out[c].set(y);return true}})`;
-if(audioCtx.audioWorklet)audioCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([PITCH_SRC],{type:'text/javascript'}))).then(()=>{
-  const n=new AudioWorkletNode(audioCtx,'pitch',{outputChannelCount:[1],channelCount:1,channelCountMode:'explicit'});
-  voiceFx.disconnect();voiceFx.connect(n);n.connect(outGain);voicePitch=n.parameters.get('ratio');applyPitch();
-}).catch(e=>console.warn('voice changer unavailable',e));
 function paintVoice(){
   const m=$('micbtn'),h=$('hearbtn'),x=$('sfxbtn');
   m.textContent='\u{1F3A4} Mic: '+(micOn?(micOK===false?'On (no mic)':'On'):'Off');m.classList.toggle('on',micOn);
@@ -1990,7 +2518,7 @@ function getMic(){
   micPending=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false})
     .then(s=>{
       let ms;
-      try{ms=audioCtx.createMediaStreamSource(s);ms.connect(voiceFx)} // feeds BOTH other players and the camera recording (outGain -> outDest + recDest)
+      try{ms=audioCtx.createMediaStreamSource(s);ms.connect(outGain)} // feeds BOTH other players and the camera recording (outGain -> outDest + recDest)
       catch(e){s.getTracks().forEach(tr=>tr.stop());throw e} // if hooking it up fails, drop the stream so it can be retried (before: it was kept and never connected = silent forever)
       micStream=s;
       s.getAudioTracks().forEach(tr=>{tr.enabled=micOn;tr.addEventListener('ended',()=>{if(micStream===s){micStream=null;micOK=false;paintVoice();setTimeout(retryMic,500)}})}); // headset unplugged / device switched: grab the new one
@@ -2091,24 +2619,35 @@ function handHit(k,speed){if(P.ht[k])return;P.ht[k]=true;const n=performance.now
 function landSfx(v){const n=performance.now();if(n-lastLand<250)return;lastLand=n;sfxThump(Math.min(1,v/12),0.6)}
 function whooshSfx(speed){const n=performance.now();if(speed<3.5||n-lastWhoosh<200)return;lastWhoosh=n;sfxWhoosh(Math.min(1,speed/10))}
 
-// ---------- game modes: host chooses Casual or Tag. 1-3 players: classic tag; 4+ players: infection tag ----------
+// ---------- game modes: host chooses Casual, Infection or Freeze Tag. Infection: 1-3 players = classic tag, 4+ = infection. Freeze Tag needs 3+ players ----------
 const TAG_DIST=1.3,HAND_TAG=0.65,HEAD_START=5000,OVER_TIME=6000;
-const game={ls:false,mode:'free',phase:'wait',tagged:new Set(),eliminated:new Set(),winner:null,msg:'',hsEnd:0,overAt:0,syncT:0,modeLock:0};
+const game={ls:false,mode:'free',phase:'wait',tagged:new Set(),eliminated:new Set(),frozen:new Set(),winner:null,msg:'',hsEnd:0,overAt:0,syncT:0,modeLock:0};
 game.roster=null; // host only: who was here on the last tick, so late joiners can be spotted
 const MODE_COOLDOWN=5*60*1000; // after the host changes the game mode, it can't be changed again for 5 minutes
 const modeLeft=()=>Math.max(0,Math.ceil((game.modeLock-performance.now())/1000)),fmtT=t=>Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
 const INFECT_MIN=4; // more than 3 players = infection tag, 3 or fewer = classic tag
-const infectionMode=()=>game.ls; // the host re-checks the player count every tick (see hostTick), so this switches live
+const FREEZE_MIN=3,UNFREEZE_GRACE=2000; // Freeze Tag needs a freezer, a runner to get frozen and a runner to unfreeze them. A freshly unfrozen player can't be re-frozen for 2s
+const freezerCount=n=>Math.max(1,Math.ceil(n/5)); // 3-5 players = 1 freezer, 6-10 = 2
+game.grace=new Map(); // host only: player id -> time until they can't be frozen again
+const MODE_NAMES={free:'CASUAL',tag:'INFECTION',freeze:'FREEZE TAG'};
+const modeName=()=>MODE_NAMES[game.mode]||'CASUAL';
+const infectionMode=()=>game.ls;
+const freezeMode=()=>game.mode==='freeze'; // the host re-checks the player count every tick (see hostTick), so this switches live
 const myId=()=>net&&net.peer?net.peer.id:null,isHost=()=>!!(net&&net.host)||amBanned(); // banned accounts are offline (net=null) but still own their solo session, so game mode keeps working
 const allIds=()=>{const a=[];if(myId())a.push(myId());remotes.forEach((r,id)=>a.push(id));return a};
-function gameState(extra){return Object.assign({t:'g',ls:game.ls,mode:game.mode,phase:game.phase,tagged:[...game.tagged],eliminated:[...game.eliminated],winner:game.winner,msg:game.msg,hs:Math.max(0,game.hsEnd-performance.now()),ml:Math.max(0,game.modeLock-performance.now())},extra||{})}
+const canFreeze=()=>allIds().length>=FREEZE_MIN;
+// frozen = body locked in place (head + hands still move). Stays locked until a free runner tags you.
+const frzMe=()=>game.mode==='freeze'&&game.phase!=='wait'&&game.frozen.has(myId());
+const frz={on:false,pos:V()};
+function frzSync(){const f=frzMe();if(f&&!frz.on){frz.on=true;frz.pos.copy(P.pos)}else if(!f)frz.on=false;return f}
+function gameState(extra){return Object.assign({t:'g',ls:game.ls,mode:game.mode,phase:game.phase,tagged:[...game.tagged],eliminated:[...game.eliminated],frozen:[...game.frozen],winner:game.winner,msg:game.msg,hs:Math.max(0,game.hsEnd-performance.now()),ml:Math.max(0,game.modeLock-performance.now())},extra||{})}
 function sendGame(extra){netSend(gameState(extra));if(extra&&extra.ev)gameEvent(extra.ev,extra.v);refreshGM()}
 function applyGame(d){
   if(net&&net.host)return;
   game.roster=null; // if you take over as host, start from whoever is here
   const ids=a=>new Set((Array.isArray(a)?a:[]).filter(x=>typeof x==='string'));
-  game.ls=!!d.ls;game.mode=d.mode==='tag'?'tag':'free';game.phase=['wait','play','over'].includes(d.phase)?d.phase:'wait';
-  game.tagged=ids(d.tagged);game.eliminated=ids(d.eliminated);game.winner=typeof d.winner==='string'?d.winner:null;game.msg=typeof d.msg==='string'?d.msg.slice(0,80):'';
+  game.ls=!!d.ls;game.mode=d.mode==='tag'||d.mode==='freeze'?d.mode:'free';game.phase=['wait','play','over'].includes(d.phase)?d.phase:'wait';
+  game.tagged=ids(d.tagged);game.eliminated=ids(d.eliminated);game.frozen=ids(d.frozen);game.winner=typeof d.winner==='string'?d.winner:null;game.msg=typeof d.msg==='string'?d.msg.slice(0,80):'';
   if(Number.isFinite(d.hs))game.hsEnd=performance.now()+d.hs;
   if(Number.isFinite(d.ml))game.modeLock=performance.now()+Math.max(0,Math.min(d.ml,MODE_COOLDOWN));
   if(d.ev)gameEvent(d.ev,d.v);refreshGM();
@@ -2116,10 +2655,19 @@ function applyGame(d){
 function buzz(){[0,1].forEach(k=>{try{pulse(byHand[k]&&byHand[k].gp)}catch(e){}})}
 function gameEvent(ev,v){
   if(ev==='tag'){const me=myId(),r=remotes.get(v);sfxTag(v===me?1:(r?distGain(r.pos):0.4));if(v===me)buzz()}
+  else if(ev==='thaw'){const me=myId();if(v===me||remotes.has(v)){sfxJoin();if(v===me)buzz()}}
   else if(ev==='start')sfxStart();else if(ev==='over')sfxOver();else if(ev==='mode')sfxClick();
 }
 function startRound(){
   const ids=allIds();
+  if(freezeMode()){
+    game.frozen.clear();game.eliminated.clear();game.ls=false;
+    if(ids.length<FREEZE_MIN){game.phase='wait';game.tagged.clear();game.winner=null;game.msg='';sendGame();return}
+    const pool=ids.slice(),pick=new Set(),n=freezerCount(ids.length);
+    while(pick.size<n&&pool.length)pick.add(pool.splice(Math.floor(Math.random()*pool.length),1)[0]);
+    game.tagged=pick;game.winner=null;game.phase='play';game.hsEnd=performance.now()+HEAD_START;game.roster=new Set(ids);game.grace=new Map();
+    sendGame({ev:'start'});return;
+  }
   if(ids.length<2){game.phase='wait';game.tagged.clear();game.msg='';sendGame();return}
   game.ls=ids.length>=INFECT_MIN;game.tagged=new Set([ids[Math.floor(Math.random()*ids.length)]]);game.eliminated.clear();game.winner=null;game.phase='play';game.hsEnd=performance.now()+HEAD_START;
   game.roster=new Set(ids);
@@ -2127,10 +2675,11 @@ function startRound(){
 }
 function hostSetMode(m){
   if(!isHost()||m===game.mode)return;
+  if(m==='freeze'&&!canFreeze()){sfxClick();refreshGM();return} // Freeze Tag needs 3+ players
   if(modeLeft()>0){sfxClick();refreshGM();return} // cooldown still running
   game.modeLock=performance.now()+MODE_COOLDOWN;
-  game.mode=m;game.tagged.clear();game.eliminated.clear();game.winner=null;game.phase='wait';game.msg='';
-  if(m==='tag'&&allIds().length>=2)startRound();else sendGame({ev:'mode'});
+  game.mode=m;game.tagged.clear();game.eliminated.clear();game.frozen.clear();game.ls=false;game.winner=null;game.phase='wait';game.msg='';
+  if(m==='tag'&&allIds().length>=2)startRound();else if(m==='freeze'&&canFreeze())startRound();else sendGame({ev:'mode'});
 }
 function playersInfo(){
   const w=k=>P.g.rig.wrist[k].getWorldPosition(V()),me={id:myId(),pos:P.g.group.position.clone(),hands:[w(0),w(1)]};
@@ -2138,6 +2687,7 @@ function playersInfo(){
 }
 function hostTick(dt){
   game.syncT-=dt;if(game.syncT<=0){game.syncT=2;netSend(gameState())}   // re-broadcast now and then so nobody gets stuck out of sync
+  if(game.mode==='freeze'){freezeTick();return}
   if(game.mode!=='tag')return;
   const ids=allIds(),now=performance.now();
   [...game.tagged].forEach(id=>{if(!ids.includes(id))game.tagged.delete(id)});
@@ -2182,8 +2732,45 @@ function hostTick(dt){
     }
   }
 }
-// tagged look: pulsing shades of red (same idea as the rainbow fur, but red)
-function redTick(g,t){g.furMats.forEach((m,i)=>{const w=0.5+0.5*Math.sin(t*3+i*0.8);m.color.setHSL(0.005+0.015*w,0.9,0.22+0.3*w)})}
+
+// Freeze Tag (host only): freezers freeze runners on touch, free runners unfreeze frozen runners on touch. Round ends when every runner is frozen.
+function freezeTick(){
+  const ids=allIds(),now=performance.now();
+  [...game.tagged].forEach(id=>{if(!ids.includes(id))game.tagged.delete(id)});
+  [...game.frozen].forEach(id=>{if(!ids.includes(id))game.frozen.delete(id)});
+  if(ids.length<FREEZE_MIN){ // not enough players (someone left): wait for more
+    if(game.phase!=='wait'||game.tagged.size||game.frozen.size){game.phase='wait';game.tagged.clear();game.frozen.clear();game.winner=null;game.msg='';sendGame()}
+    return;
+  }
+  if(game.phase==='wait'){startRound();return}
+  if(game.phase==='over'){if(now>game.overAt)startRound();return}
+  const runners=ids.filter(id=>!game.tagged.has(id));
+  if(game.tagged.size===0||runners.length===0){startRound();return} // the freezer left: new round
+  const everyoneFrozen=()=>runners.every(id=>game.frozen.has(id));
+  const endRound=()=>{game.winner=null;game.phase='over';game.msg='Everyone is frozen!';game.overAt=now+OVER_TIME;sendGame({ev:'over'})};
+  if(everyoneFrozen()){endRound();return}
+  if(now<game.hsEnd)return; // head start for the runners
+  const pl=playersInfo();
+  const touch=(a,b)=>a.pos.distanceTo(b.pos)<TAG_DIST||a.hands.some(h=>h.distanceTo(b.pos)<HAND_TAG);
+  // freezers freeze runners
+  for(const a of pl){if(!game.tagged.has(a.id))continue;
+    for(const b of pl){
+      if(game.tagged.has(b.id)||game.frozen.has(b.id))continue;
+      if((game.grace.get(b.id)||0)>now)continue; // just got unfrozen
+      if(touch(a,b)){game.frozen.add(b.id);sendGame({ev:'tag',v:b.id});if(everyoneFrozen())endRound();return}
+    }}
+  // free runners unfreeze frozen runners
+  for(const a of pl){if(game.tagged.has(a.id)||game.frozen.has(a.id))continue;
+    for(const b of pl){
+      if(!game.frozen.has(b.id))continue;
+      if(touch(a,b)){game.frozen.delete(b.id);game.grace.set(b.id,now+UNFREEZE_GRACE);sendGame({ev:'thaw',v:b.id});return}
+    }}
+}
+// tagged look: pulsing shades of red (same idea as the rainbow fur, but red). Freeze Tag: freezer pulses calm blue, frozen players go icy
+function redTick(g,t){const k=g.tg;g.furMats.forEach((m,i)=>{
+  if(k==='b'){const w=0.5+0.5*Math.sin(t*2+i*0.8);m.color.setHSL(0.56+0.05*w,0.85,0.28+0.3*w)} // freezer: calm pulsing shades of blue
+  else if(k==='i'){const w=0.5+0.5*Math.sin(t*1.5+i*0.8);m.color.setHSL(0.52,0.55,0.8+0.07*w)} // frozen: pale ice
+  else{const w=0.5+0.5*Math.sin(t*3+i*0.8);m.color.setHSL(0.005+0.015*w,0.9,0.22+0.3*w)}})}
 function setTaggedLook(g,on){
   g.tg=on;
   g.furMats.forEach((m,i)=>{
@@ -2194,7 +2781,10 @@ function setTaggedLook(g,on){
   if(on)redTick(g,performance.now()/1000);
 }
 function applyLooks(){
-  const on=id=>game.mode==='tag'&&game.phase!=='wait'&&(game.tagged.has(id)||game.eliminated.has(id));
+  const on=id=>{if(game.phase==='wait')return false;
+    if(game.mode==='tag')return (game.tagged.has(id)||game.eliminated.has(id))?'r':false;
+    if(game.mode==='freeze')return game.tagged.has(id)?'b':game.frozen.has(id)?'i':false;
+    return false};
   const w=on(myId());if(P.g.tg!==w)setTaggedLook(P.g,w);
   remotes.forEach((r,id)=>{const x=on(id);if(r.g.tg!==x)setTaggedLook(r.g,x)});
 }
@@ -2205,6 +2795,15 @@ const hudPlane=new THREE.Mesh(new THREE.PlaneGeometry(0.64,0.1),new THREE.MeshBa
 hudPlane.position.set(0,0.3,-1.2);hudPlane.renderOrder=20;hudPlane.visible=false;cam.add(hudPlane);
 let hudTxt='';
 function hudText(){
+  if(game.mode==='freeze'){
+    const me=myId();
+    if(game.phase==='wait')return 'FREEZE TAG: needs 3 players...';
+    if(game.phase==='over')return 'Everyone is frozen! New round soon...';
+    if(game.tagged.has(me))return game.hsEnd>performance.now()?"YOU'RE THE FREEZER! Get ready...":'FREEZE everyone!';
+    if(game.frozen.has(me))return 'FROZEN! Wait for a friend to tag you';
+    const free=allIds().filter(id=>!game.tagged.has(id)&&!game.frozen.has(id)).length;
+    return 'RUN! Unfreeze friends ('+free+' free)';
+  }
   if(game.mode!=='tag')return '';
   const me=myId(),tg=game.tagged.has(me),left=allIds().length-game.tagged.size-game.eliminated.size;
   if(game.phase==='wait')return 'TAG: waiting for more players...';
@@ -2213,10 +2812,14 @@ function hudText(){
   return infectionMode()?'RUN! Stay untagged ('+left+' left)':"RUN! Avoid the player who is IT!";
 }
 function hudTick(){
-  const tx=hudText(),tg=game.mode==='tag'&&game.phase==='play'&&game.tagged.has(myId());
-  if(tx!==hudTxt){
-    hudTxt=tx;$('state').textContent=tx;$('state').style.color=tg?'#ff6b6b':'#fff';
-    hudCx.clearRect(0,0,640,100);if(tx){hudCx.fillStyle='rgba(0,0,0,.65)';hudCx.fillRect(0,0,640,100);hudCx.fillStyle=tg?'#ff6b6b':'#fff';hudCx.font='34px "Press Start 2P", Pixelify, WebTag, sans-serif';hudCx.textAlign='center';hudCx.fillText(tx,320,62,600)}
+  const tx=hudText(),me=myId();let col='#fff';
+  if(game.phase==='play'){
+    if(game.mode==='tag'&&game.tagged.has(me))col='#ff6b6b';
+    else if(game.mode==='freeze')col=game.tagged.has(me)?'#6ec6ff':game.frozen.has(me)?'#bfe9ff':'#fff';
+  }
+  if(tx+'|'+col!==hudTxt){
+    hudTxt=tx+'|'+col;$('state').textContent=tx;$('state').style.color=col;
+    hudCx.clearRect(0,0,640,100);if(tx){hudCx.fillStyle='rgba(0,0,0,.65)';hudCx.fillRect(0,0,640,100);hudCx.fillStyle=col;hudCx.font='34px "Press Start 2P", Pixelify, WebTag, sans-serif';hudCx.textAlign='center';hudCx.fillText(tx,320,62,600)}
     hudTex.needsUpdate=true;
   }
   hudPlane.visible=renderer.xr.isPresenting&&!!tx;
@@ -2232,7 +2835,9 @@ function warnTick(dt){if(warnT>0)warnT-=dt;warnPlane.visible=renderer.xr.isPrese
 function gameTick(dt){if(net&&net.host)hostTick(dt);applyLooks();hudTick();warnTick(dt)}
 // host-only mode picker (desktop panel)
 const gmSel=$('gm');
-function refreshGM(){gmSel.value=game.mode;gmSel.disabled=!isHost()||modeLeft()>0;$('gmnote').textContent=isHost()?(modeLeft()>0?'Mode can be changed again in '+fmtT(modeLeft())+'.':'Host controls: Casual or Tag. Tag uses classic tag with 1-3 players and infection tag with 4 or more.'):'Only the host can change the game mode.'}
+function refreshGM(){
+  const fo=gmSel.querySelector('option[value="freeze"]'),ok=canFreeze();if(fo){fo.hidden=!ok;fo.disabled=!ok} // Freeze Tag only shows up with 3+ players
+  gmSel.value=game.mode;gmSel.disabled=!isHost()||modeLeft()>0;$('gmnote').textContent=isHost()?(modeLeft()>0?'Mode can be changed again in '+fmtT(modeLeft())+'.':'Host controls: Casual, Infection'+(ok?' or Freeze Tag':'')+'. Infection plays as classic tag with 1-3 players and infection tag with 4 or more. Freeze Tag needs 3+ players.'):'Only the host can change the game mode.'}
 gmSel.addEventListener('change',()=>{if(isHost())hostSetMode(gmSel.value);else refreshGM()});
 setInterval(refreshGM,700);refreshGM();
 
@@ -2250,6 +2855,10 @@ $('msg').innerHTML='<b>WEB TAG</b><br><b>WASD</b> move &middot; <b>Arrow keys</b
 addEventListener('mousemove',e=>{
   if(!locked)return;
   const act=[btn[0]||key.KeyQ,btn[2]||key.KeyE];
+  if(!renderer.xr.isPresenting){hmHide();setPlat(0);setPlat(1);
+    {const tp=!!(MODS.tp&&key.KeyT);if(tp&&!tpPrev)modWarp=modAim();tpPrev=tp}
+    if(modWarp){P.pos.copy(modWarp);P.vel.set(0,0,0);P.hist=[];modWarp=null}
+    if(MODS.plat&&key.KeyF)setPlat(2,P.pos.x,P.pos.y+(BODY_LIFT-R)*SIZE,P.pos.z);else setPlat(2)}
   if(!act[0]&&!act[1]){P.yaw-=e.movementX*LOOK;if(P.third)P.pitch=0;else P.pitch=Math.max(-1.4,Math.min(1.4,P.pitch-e.movementY*LOOK));return}
   const sens=SENS*(pepMove?PEPPC.ARM:1); // Pepper: faster arms from the mouse so flicks hit harder
   for(let k=0;k<2;k++)if(act[k]){
@@ -2307,7 +2916,7 @@ if(/[?&]touch=1/.test(location.search)||(matchMedia('(hover:none) and (pointer:c
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&on)keepAwake()});
   const enterFS=()=>{if(fsReq&&!isFS()){try{const r=fsReq.call(de,{navigationUI:'hide'});r&&r.catch&&r.catch(()=>{})}catch(e){}}keepAwake()};
   const exitFS=()=>{try{const r=fsExit&&fsExit.call(document);r&&r.catch&&r.catch(()=>{})}catch(e){}};
-  cv.requestPointerLock=()=>{setPlay(true);enterFS()};
+  cv.requestPointerLock=()=>{if(!myUid||sessAway)return;setPlay(true);enterFS()};
   document.exitPointerLock=()=>setPlay(false);
   const press=code=>{dispatchEvent(new KeyboardEvent('keydown',{code}));setTimeout(()=>dispatchEvent(new KeyboardEvent('keyup',{code})),120)};
   const add=(id,text,css,parent=ui)=>{const d=document.createElement('div');d.id=id;d.textContent=text;d.style.cssText=css;if(!/^t(look|move|stick|knob)$/.test(id))d.className='b';parent.appendChild(d);return d};
@@ -2349,135 +2958,10 @@ function pepRest(h,r){
   if(Number.isFinite(gy)&&h.y<gy+r){h.y=gy+r;moved=true}
   _pepHp.x=h.x;_pepHp.y=h.y;_pepHp.z=h.z;if(MapCol.pushOut(_pepHp,r,null)){h.set(_pepHp.x,_pepHp.y,_pepHp.z);moved=true}
   return moved}
-// ---------- mod platforms: slots 0/1 = VR hands, 2 = PC (hold F) ----------
-const PLATS=[null,null,null,null],PW=0.28,PT=0.03;
-const platGeo=new THREE.BoxGeometry(PW*2,PT*2,PW*2),platMat=new THREE.MeshStandardMaterial({color:0x8e44ad,emissive:0x3d1259,transparent:true,opacity:0.85});
-function setPlat(i,x,y,z){ // y = top surface; call with no position to remove
-  let p=PLATS[i];
-  if(x===undefined){if(p){scene.remove(p);PLATS[i]=null}return}
-  if(p)return; // stays put while the button is held
-  p=PLATS[i]=new THREE.Mesh(platGeo,platMat);p.position.set(x,y-PT,z);scene.add(p)}
-function platPush(pos,r,out){let hit=false;
-  for(const p of PLATS){if(!p)continue;const c=p.position;
-    const dx=pos.x-Math.max(c.x-PW,Math.min(c.x+PW,pos.x)),dy=pos.y-Math.max(c.y-PT,Math.min(c.y+PT,pos.y)),dz=pos.z-Math.max(c.z-PW,Math.min(c.z+PW,pos.z));
-    const d=Math.hypot(dx,dy,dz);if(d>=r)continue;hit=true;
-    if(d>1e-6){const k=(r-d)/d;pos.x+=dx*k;pos.y+=dy*k;pos.z+=dz*k;if(out)out.push(dx/d,dy/d,dz/d)}
-    else{pos.y=c.y+PT+r;if(out)out.push(0,1,0)}}
-  return hit}
-{const push=MapCol.pushOut,near=MapCol.near,tmp={x:0,y:0,z:0};
-  MapCol.pushOut=(pos,r,out)=>{const a=push(pos,r,out),b=platPush(pos,r,out);return a||b};
-  MapCol.near=(x,y,z,r)=>{tmp.x=x;tmp.y=y;tmp.z=z;return platPush(tmp,r,null)||near(x,y,z,r)}}
-
-// ---------- hand menu (VR): right A shows/hides it on your left hand, tap a row with your right hand ----------
-const HM={on:false,aPrev:false,trig:false,aim:false,hover:-1,laser:null,key:'',mesh:null,c:null,tex:null};
-const HM_W=0.36,HM_CW=768,HM_TOP=64,HM_ROW=48,HM_N=13,hmRow=i=>i<10?MOD_ROWS[modPage*10+i]:i===10?['prev','< Page '+(modPage+1),null]:i===11?['next','Next >',null]:null,HM_CH=HM_TOP+Math.ceil(HM_N/2)*HM_ROW+8,HM_H=HM_W*HM_CH/HM_CW,_hmTip=V();
-function hmMake(){
-  HM.c=document.createElement('canvas');HM.c.width=HM_CW;HM.c.height=HM_CH;HM.tex=new THREE.CanvasTexture(HM.c);HM.tex.colorSpace=THREE.SRGBColorSpace;
-  HM.mesh=new THREE.Mesh(new THREE.PlaneGeometry(HM_W,HM_H),new THREE.MeshBasicMaterial({map:HM.tex,side:THREE.DoubleSide,toneMapped:false}));
-  HM.mesh.position.set(0.02,0.19,-0.03);HM.mesh.rotation.x=-0.7}
-function hmDraw(){
-  const key=modKey()+HM.hover;if(key===HM.key)return;HM.key=key;const x=HM.c.getContext('2d');
-  x.fillStyle='#4c1d95';x.fillRect(0,0,HM_CW,HM_CH);x.textAlign='center';x.textBaseline='middle';
-  x.fillStyle='#fff';x.font='bold 34px sans-serif';x.fillText('WEB TAG mods',HM_CW/2,HM_TOP/2);
-  x.font='bold 26px sans-serif';
-  for(let i=0;i<HM_N;i++){const r=hmRow(i);if(!r&&i<10)continue;const y=HM_TOP+(i>>1)*HM_ROW,X=(i%2)*384,on=r&&r[3]&&r[3]();
-    x.fillStyle=on?'#3ecf6a':r?'#1c1c24':'#b45309';x.fillRect(X+8,y+4,368,HM_ROW-8);
-    x.fillStyle=on?'#000':'#fff';x.fillText(r?(r[2]?r[1]+': '+r[2]():r[1]):'Reset mods',X+192,y+HM_ROW/2,356);
-    if(i===HM.hover){x.strokeStyle='#fff';x.lineWidth=4;x.strokeRect(X+8,y+4,368,HM_ROW-8)}}
-  HM.tex.needsUpdate=true}
-function hmHide(){HM.aim=false;HM.hover=-1;if(HM.mesh)HM.mesh.visible=false;if(HM.laser)HM.laser.visible=false}
-function hmStep(){
-  const R_=byHand[1],L=byHand[0],a=!!(R_&&R_.gp&&R_.gp.buttons[4]&&R_.gp.buttons[4].pressed);
-  if(a&&!HM.aPrev)HM.on=!HM.on;HM.aPrev=a;
-  if(!HM.on||!L||menuOpen){hmHide();return}
-  if(!HM.mesh)hmMake();if(HM.mesh.parent!==L.grip)L.grip.add(HM.mesh);HM.mesh.visible=true;hmDraw();
-  // same laser + trigger as the main menu and the camera
-  const tr=!!(R_&&R_.gp&&R_.gp.buttons[0]&&R_.gp.buttons[0].pressed),press=tr&&!HM.trig;HM.trig=tr;
-  const c=R_&&ctrls[grips.indexOf(R_.grip)];if(!c){HM.aim=false;return}
-  if(!HM.laser){HM.laser=new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(),V(0,0,-1)]),new THREE.LineBasicMaterial({color:0xffd54a,fog:false}))}
-  if(HM.laser.parent!==c)c.add(HM.laser);
-  HM.mesh.updateWorldMatrix(true,false);c.updateMatrixWorld(true);_mo.setFromMatrixPosition(c.matrixWorld);_md.set(0,0,-1).transformDirection(c.matrixWorld);_rc.set(_mo,_md);
-  const h=_rc.intersectObject(HM.mesh,false)[0];HM.aim=!!h;HM.hover=-1;HM.laser.visible=true;HM.laser.scale.z=(h?h.distance:2.5*rig.scale.x)/rig.scale.x;
-  if(!h)return;
-  const L_=HM.mesh.worldToLocal(h.point.clone()),line=Math.floor(((HM_H/2-L_.y)/HM_H*HM_CH-HM_TOP)/HM_ROW),i=line<0?-1:line*2+(L_.x>0?1:0);
-  if(i<0||i>=HM_N)return;HM.hover=i;
-  if(press){const r=hmRow(i);if(r)modAct(r[0]);else if(i===12)modReset();pulse(R_.gp)}}
-
-// teleport: where the camera is looking
-let tpPrev=false;const _tpDir=V();
-function modAim(){cam.getWorldDirection(_tpDir);groundRaycaster.set(cam.getWorldPosition(V()),_tpDir);groundRaycaster.near=0;groundRaycaster.far=200;
-  const h=groundRaycaster.intersectObjects(mapCollisionMeshes,true)[0];if(!h)return null;
-  const d=h.point.clone().addScaledVector(_tpDir,-R*1.5*SIZE);d.y-=BODY_LIFT*SIZE;moveBodyAt(d,0,0,0,R*SIZE,null);return d}
-
-// ---------- fun mods: grapple, dash, trail, fireworks. PC: hold R, X, G. VR: left trigger, X, Y ----------
-const FX={rope:null,anchor:null,dash:false,fire:false,cool:0,t:0,list:[],hue:0};
-const trailGeo=new THREE.SphereGeometry(0.07,8,6);
-function fxAdd(o,life,vel){scene.add(o);FX.list.push({o,life,max:life,vel})}
-function modFun(dt){
-  const vr=renderer.xr.isPresenting,g=byHand[0]&&byHand[0].gp,b=i=>!!(vr&&!menuOpen&&g&&g.buttons[i]&&g.buttons[i].pressed);
-  const look=()=>cam.getWorldDirection(V());
-  // grapple: hold to reel yourself toward what you were looking at
-  if(MODS.grap&&(vr?b(0):key.KeyR)){
-    if(!FX.anchor){groundRaycaster.set(cam.getWorldPosition(V()),look());groundRaycaster.near=0;groundRaycaster.far=80;
-      const h=groundRaycaster.intersectObjects(mapCollisionMeshes,true)[0];if(h)FX.anchor=h.point.clone()}
-    if(FX.anchor){const d=FX.anchor.clone().sub(P.pos);if(d.length()>1){P.vel.addScaledVector(d.normalize(),24*dt);P.vel.y+=GRAV*modGrav()*0.7*dt;P.was=false;P.coy=0}
-      if(!FX.rope){FX.rope=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x22d3ee}));FX.rope.frustumCulled=false;scene.add(FX.rope)}
-      FX.rope.geometry.setFromPoints([P.pos,FX.anchor]);FX.rope.visible=true}
-  }else{FX.anchor=null;if(FX.rope)FX.rope.visible=false}
-  // rocket dash
-  FX.cool-=dt;const dk=!!(MODS.dash&&(vr?b(4):key.KeyX));
-  if(dk&&!FX.dash&&FX.cool<=0){P.vel.copy(look()).multiplyScalar(10*modSpd());P.was=false;P.coy=0;P.hist=[];FX.cool=0.6;sfxWhoosh(1)}FX.dash=dk;
-  // fireworks where you look
-  const fk=!!(MODS.fire&&(vr?b(5):key.KeyG));
-  if(fk&&!FX.fire){const at=cam.getWorldPosition(V()).addScaledVector(look(),6),n=60,pos=new Float32Array(n*3),vel=[];
-    for(let i=0;i<n;i++){at.toArray(pos,i*3);vel.push(V().randomDirection().multiplyScalar(2+Math.random()*2))}
-    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
-    const o=new THREE.Points(geo,new THREE.PointsMaterial({color:new THREE.Color().setHSL(Math.random(),1,0.6),size:0.14,transparent:true,fog:false}));o.frustumCulled=false;fxAdd(o,1.4,vel);sfxWhoosh(0.7)}FX.fire=fk;
-  // rainbow trail
-  FX.t-=dt;if(MODS.trail&&FX.t<=0&&P.vel.lengthSq()+(P.wv?P.wv.lengthSq():0)>1){FX.t=0.05;FX.hue=(FX.hue+0.04)%1;
-    const o=new THREE.Mesh(trailGeo,new THREE.MeshBasicMaterial({color:new THREE.Color().setHSL(FX.hue,1,0.55),transparent:true}));o.position.copy(P.pos);fxAdd(o,1)}
-  for(let i=FX.list.length-1;i>=0;i--){const f=FX.list[i];f.life-=dt;
-    if(f.life<=0){scene.remove(f.o);f.o.material.dispose();if(f.vel)f.o.geometry.dispose();FX.list.splice(i,1);continue}
-    f.o.material.opacity=f.life/f.max;
-    if(f.vel){const a=f.o.geometry.attributes.position;f.vel.forEach((v,j)=>{v.y-=3*dt;a.setXYZ(j,a.getX(j)+v.x*dt,a.getY(j)+v.y*dt,a.getZ(j)+v.z*dt)});a.needsUpdate=true}}
-}
-
-// ---------- monster mode: grab players (private rooms only) and spawned shapes. PC: hold H. VR: grip ----------
-// The grabbed player can always escape: Space on PC, both grips in VR.
-const HOLD=[null,null];let heldBy=null,heldAt=0,safeUntil=0;
-const sendTo=(id,m)=>{if(net)net.conns.forEach((c,k)=>{if(c.open&&key_(k)===id)c.send(m)})};
-function grabRecv(id,d){
-  if(!roomCode||performance.now()<safeUntil)return;
-  if(d.t==='grab'&&finiteArr(d.p,3)&&(!heldBy||heldBy===id)){heldBy=id;heldAt=performance.now();modWarp=V(d.p[0],d.p[1],d.p[2])}
-  else if(d.t==='drop'&&heldBy===id&&finiteArr(d.v,3)){heldBy=null;P.vel.set(d.v[0],d.v[1],d.v[2]).clampLength(0,15);P.was=false}}
-function monsterStep(dt){
-  const vr=renderer.xr.isPresenting,now=performance.now();
-  const gr=k=>!!(vr&&byHand[k]&&byHand[k].gp&&byHand[k].gp.buttons[1]&&byHand[k].gp.buttons[1].pressed);
-  if(heldBy){if((vr?gr(0)&&gr(1):key.Space)){heldBy=null;safeUntil=now+5000}else if(now-heldAt>500)heldBy=null}
-  for(let k=0;k<2;k++){
-    const down=ON.has('monster')&&!menuOpen&&(vr?gr(k):k===1&&!!key.KeyH);
-    let at;if(vr)at=P.g.rig.wrist[k].getWorldPosition(V());else at=cam.getWorldPosition(V()).addScaledVector(cam.getWorldDirection(V()),P.third?5:2.5);
-    let h=HOLD[k];
-    if(down&&!h){let best=vr?1.3:3;
-      if(roomCode)remotes.forEach((r,id)=>{const d=r.pos.distanceTo(at);if(d<best){best=d;h={id}}});
-      for(const o of spawned){const d=o.position.distanceTo(at);if(d<best){best=d;h={o}}}
-      if(h){h.last=at.clone();h.v=V();h.t=0;HOLD[k]=h;sfxThump(0.6)}}
-    if(!h)continue;
-    if(dt>0)h.v.lerp(at.clone().sub(h.last).divideScalar(dt),0.4);h.last.copy(at);
-    if(down){if(h.o)h.o.position.copy(at);else if((h.t-=dt)<=0){h.t=1/20;sendTo(h.id,{t:'grab',p:[at.x,at.y-0.3,at.z]})}}
-    else{const v=vr?h.v.multiplyScalar(1.5):cam.getWorldDirection(V()).multiplyScalar(10);
-      if(h.id)sendTo(h.id,{t:'drop',v:[v.x,v.y,v.z]});HOLD[k]=null}
-  }
-}
-
 function stepPlayer(dt){
-  modFun(dt);packStep(dt);monsterStep(dt);
+  modFun(dt);packStep(dt);monsterStep(dt);P.g.armMul=modArm();
   P.g.group.scale.setScalar(SIZE);const Rs=R*SIZE,RHs=RH*SIZE;_contacts.length=0;
   const act=[btn[0]||key.KeyQ,btn[2]||key.KeyE];
-  if(!renderer.xr.isPresenting){hmHide();setPlat(0);setPlat(1);
-    {const t=!!(MODS.tp&&key.KeyT);if(t&&!tpPrev)modWarp=modAim();tpPrev=t}
-    if(modWarp){P.pos.copy(modWarp);P.vel.set(0,0,0);P.hist=[];modWarp=null}
-    if(MODS.plat&&key.KeyF)setPlat(2,P.pos.x,P.pos.y+(BODY_LIFT-R)*SIZE,P.pos.z);else setPlat(2)}
   // safety: if the body ever ends up below the floor (bad spawn), lift it back onto the surface
   if(P.spawnFrames>0){P.spawnFrames--;const gy0=hgt(P.pos.x,P.pos.z,P.pos.y+1.5*SIZE);if(Number.isFinite(gy0)&&P.pos.y<gy0-0.15*SIZE){P.pos.y=gy0+(R-BODY_LIFT)*SIZE;if(P.vel.y<0)P.vel.y=0}}
   // jumping (Space): works from the ground, with a short grace period after leaving it and a short input buffer
@@ -2487,7 +2971,7 @@ function stepPlayer(dt){
     const gy1=hgt(P.pos.x,P.pos.z,P.pos.y+1.5*SIZE);if(Number.isFinite(gy1)&&P.pos.y-gy1<0.7*SIZE)P.coy=0.08;
   }
   if(P.jumpBuf>0&&(P.coy>0||MODS.air)){P.vel.set(P.vel.x,JUMP_V*SIZE*modJmp(),P.vel.z);P.jumpBuf=0;P.coy=0;P.jumpT=0.25;P.was=false;P.hist=[];sfxWhoosh(0.5)}
-  if((MODS.fly||MODS.clip)&&!renderer.xr.isPresenting)P.vel.y=((key.Space?1:0)-(key.ShiftLeft?1:0))*7*SIZE*modSpd(); // Fly (PC): Space up, Shift down, hover otherwise
+  if((MODS.fly||MODS.clip)&&!renderer.xr.isPresenting)P.vel.y=((key.Space?1:0)-(key.ShiftLeft?1:0))*7*SIZE*modSpd();
   // Desktop walking controls: WASD moves relative to the direction you're looking.
   const forward=(key.KeyW?1:0)-(key.KeyS?1:0);
   const strafe=(key.KeyD?1:0)-(key.KeyA?1:0);
@@ -2607,11 +3091,11 @@ function stepPlayer(dt){
     }
     P.hist.push(disp.clone().divideScalar(dt));if(P.hist.length>5)P.hist.shift();
     P.vel.set(0,0,0);P.hist.forEach(v=>P.vel.add(v));P.vel.divideScalar(P.hist.length);
-    {const mx=PCARM.MAXV*SIZE*modSpd();if(P.vel.length()>mx)P.vel.setLength(mx)}
+    {const mx=PCARM.MAXV*SIZE;if(P.vel.length()>mx)P.vel.setLength(mx)}
   }else{
-    if(P.was){const mx=PCARM.MAXV*SIZE*modSpd();P.vel.multiplyScalar((pepMove?PEP.FLING:1.12)*Math.sqrt(modSpd()));if(P.vel.length()>mx)P.vel.setLength(mx);whooshSfx(P.vel.length())}
+    if(P.was){const mx=PCARM.MAXV*SIZE;P.vel.multiplyScalar(pepMove?PEP.FLING:1.12);if(P.vel.length()>mx)P.vel.setLength(mx);whooshSfx(P.vel.length())}
     P.hist=[];P.vel.y-=grav()*SIZE*dt;
-    {const sp=P.vel.length(),cap=60*SIZE*modSpd();if(sp>cap)P.vel.multiplyScalar(cap/sp)}
+    {const sp=P.vel.length(),cap=60*SIZE;if(sp>cap)P.vel.multiplyScalar(cap/sp)}
     moveBodyAt(P.pos,P.vel.x*dt,P.vel.y*dt,P.vel.z*dt,Rs,_contacts);
   }
   P.was=touching;
@@ -2621,6 +3105,7 @@ function stepPlayer(dt){
       if(cr.gy>0.7&&P.vel.length()<1.5&&P.jumpT<=0)P.vel.set(0,0,0)}} // come to rest on ground instead of creeping down slopes
   if(Math.abs(P.pos.x)>68){P.pos.x=Math.sign(P.pos.x)*68;P.vel.x=0}
   if(Math.abs(P.pos.z)>68){P.pos.z=Math.sign(P.pos.z)*68;P.vel.z=0}
+  if(frzSync()){P.pos.copy(frz.pos);P.vel.set(0,0,0);P.hist=[];P.was=false} // Freeze Tag: frozen = body locked in place, head + hands still move
   P.g.group.position.copy(P.pos);P.g.group.updateMatrixWorld(true);
   // Desktop head tracking: mirror PC camera pitch in first person only. Third person keeps the head neutral.
   // netHeadPitch is sent with the player state so every other player sees the same head movement.
@@ -2671,6 +3156,7 @@ let turnMode=1; // 0 = off, 1 = snap, 2 = smooth (right stick left/right)
 try{const sv=localStorage.getItem('monkeTurn');if(sv!==null&&+sv>=0&&+sv<=2)turnMode=+sv}catch(e){}
 const _vrEye=V(),_vrEyeO=V(),_vrEyeT=V(),_pepN=V();
 function stepVR(dt){
+  modFun(dt);packStep(dt);monsterStep(dt);hmStep();P.g.armMul=modArm();
   rig.position.sub(tpOff);rig.updateMatrixWorld(true);const xc=renderer.xr.getCamera();
   const head=()=>rig.localToWorld(_hd.copy(xc.position));
   // Headset taken off (or tracking lost): the headset stops reporting a real pose (it can snap to the floor / the play-space origin).
@@ -2693,17 +3179,12 @@ function stepVR(dt){
     if(tn&&!menuOpen){ // spin the whole rig around your head so you stay put (your flight direction is NOT rotated)
       head();const H=_hd.clone();rig.rotation.y+=tn;rig.position.sub(H).applyAxisAngle(_Y,tn).add(H);rig.updateMatrixWorld(true);
       for(let k=0;k<2;k++)if(vrPrev[k])vrPrev[k].applyAxisAngle(_Y,tn)}}
-  hmStep();
-  modFun(dt);packStep(dt);monsterStep(dt); // the same mods as PC (these were missing in VR)
-  {const g=byHand[1]&&byHand[1].gp,t=!!(MODS.tp&&!menuOpen&&!HM.aim&&g&&g.buttons[0]&&g.buttons[0].pressed);if(t&&!tpPrev)modWarp=modAim();tpPrev=t}
   head();const pb=_hd.clone();pb.y-=0.5*SIZE;
-  if(modWarp){const m=modWarp.sub(pb);rig.position.add(m);rig.updateMatrixWorld(true);head();pb.copy(_hd);pb.y-=0.5*SIZE;P.vel.set(0,0,0);P.hist=[];vrPrev[0]=vrPrev[1]=null;modWarp=null}
   if(vrInit){rig.position.y+=hgt(pb.x,pb.z)+Rs-BODY_LIFT*SIZE-pb.y;vrInit=false;rig.updateMatrixWorld(true);head();pb.copy(_hd);pb.y-=0.5*SIZE}
   const hp=_hd.clone(),disp=V(),w=[null,null];let touching=false;
   for(let k=0;k<2;k++){
     P.touch[k]=false;const bh=byHand[k];if(!bh){vrPrev[k]=null;continue}
-    w[k]=rig.localToWorld(bh.grip.position.clone());if(MODS.arm)w[k].sub(hp).multiplyScalar(modArm()).add(hp);const ow=w[k].clone().sub(hp);
-    {const gb=bh.gp&&bh.gp.buttons[1];if(MODS.plat&&gb&&gb.pressed)setPlat(k,w[k].x,w[k].y-RHs-0.01,w[k].z);else setPlat(k);setPlat(2)}
+    w[k]=rig.localToWorld(bh.grip.position.clone());if(MODS.arm)w[k].sub(hp).multiplyScalar(modArm()).add(hp);const ow=w[k].clone().sub(hp);{const gb=bh.gp&&bh.gp.buttons[1];if(MODS.plat&&gb&&gb.pressed)setPlat(k,w[k].x,w[k].y-RHs-0.01,w[k].z);else setPlat(k);setPlat(2)}
     if(!vrPrev[k])vrPrev[k]=ow.clone();
     if(pepVR){ // Pepper: bigger grab range, and a hand pulling AWAY from the surface lets go instead of sticking
       const hd=ow.clone().sub(vrPrev[k]),nr=RHs+0.03+PEP.REACH*SIZE;
@@ -2733,16 +3214,16 @@ function stepVR(dt){
     P.vel.set(0,0,0);P.hist.forEach(v=>P.vel.add(v));P.vel.divideScalar(P.hist.length);
     {const mx=(pepVR?PEP.MAXV:MAXV)*SIZE*modSpd();if(P.vel.length()>mx)P.vel.setLength(mx)}
   }else{
-    if(P.was){const mx=(pepVR?PEP.MAXV:MAXV)*SIZE*modSpd();P.vel.multiplyScalar((pepVR?PEP.FLING:1.12)*Math.sqrt(modSpd()));if(P.vel.length()>mx)P.vel.setLength(mx);whooshSfx(P.vel.length())}
+    if(P.was){const mx=(pepVR?PEP.MAXV:MAXV)*SIZE;P.vel.multiplyScalar(pepVR?PEP.FLING:1.12);if(P.vel.length()>mx)P.vel.setLength(mx);whooshSfx(P.vel.length())}
     P.hist=[];P.vel.y-=GRAV*modGrav()*SIZE*dt;
-    {const g=byHand[1]&&byHand[1].gp;if((MODS.fly||MODS.clip)&&g&&g.buttons[5]&&g.buttons[5].pressed)cam.getWorldDirection(P.vel).multiplyScalar(7*SIZE*modSpd());else if(MODS.clip)P.vel.set(0,0,0)} // VR fly: hold B
-    {const sp=P.vel.length(),cap=60*SIZE*modSpd();if(sp>cap)P.vel.multiplyScalar(cap/sp)}
+    {const sp=P.vel.length(),cap=60*SIZE;if(sp>cap)P.vel.multiplyScalar(cap/sp)}
     mv.copy(P.vel).multiplyScalar(dt);
   }
+  if(frzSync()){mv.set(0,0,0);P.vel.set(0,0,0);P.hist=[];touching=false} // Freeze Tag: no locomotion while frozen (head + hands still move)
   P.was=touching;
   _contacts.length=0;
   {const bp=pb.clone();moveBodyAt(bp,mv.x,mv.y,mv.z,Rs,_contacts);mv.copy(bp).sub(pb)}
-  {const cr=bodyResponse(P.vel,_contacts);P.gnd=cr.ground;
+  {const cr=bodyResponse(P.vel,_contacts);
     if(cr.ground&&!touching){if(cr.impact>4)landSfx(cr.impact);const f=Math.max(0,1-5*dt);P.vel.x*=f;P.vel.z*=f;
       if(cr.gy>0.7&&P.vel.length()<1.5)P.vel.set(0,0,0)}}
   const pn=pb.clone().add(mv);
@@ -2793,7 +3274,7 @@ try{mocap.map=localStorage.getItem('monkeMocapMap')==='1';mocap.players=localSto
 const mocapSay=m=>{mocap.msg=m};
 const mocapSecs=()=>mocap.times.length?mocap.times[mocap.times.length-1].toFixed(1):'0.0';
 // walk a gorilla's model but skip hats and the stick so bone/mesh order always matches a clean copy of Playermodel.glb
-function mocapWalk(o,fn,g=P.g){fn(o);for(const c of o.children){if(c===g.hatObj||c===g.stickObj||c===g.cmicObj||(g.shirtSleeves&&g.shirtSleeves.includes(c)))continue;mocapWalk(c,fn,g)}}
+function mocapWalk(o,fn,g=P.g){fn(o);for(const c of o.children){if(c===g.hatObj||c===g.stickObj||c===g.cmicObj||c===g.caneObj||(g.shirtSleeves&&g.shirtSleeves.includes(c)))continue;mocapWalk(c,fn,g)}}
 function mocapBonesOf(g){const b=[];mocapWalk(g.model,o=>{if(o.isBone)b.push(o)},g);return b}
 // ---------- MOCAP extras: cosmetics, objects built by the code, leaderboard, held camera ----------
 const mocapCamObj=()=>scene.children.find(o=>o.userData.mocapCam);
@@ -2806,7 +3287,7 @@ function mocapCopy(o){
 }
 // everything one gorilla is wearing / holding. i = bone it hangs on (-1 = the body root)
 function mocapGear(g,bones,old){
-  const items=[g.hatObj,g.stickObj,g.cmicObj,g.badgeObj,g.tag,...(g.shirtObjs||[])].filter(o=>o&&o.parent);
+  const items=[g.hatObj,g.stickObj,g.cmicObj,g.caneObj,g.badgeObj,g.tag,...(g.shirtObjs||[])].filter(o=>o&&o.parent);
   const key=items.map(o=>o.uuid).join();
   if(old&&old.key===key)return old;
   let body=old&&old.body; // body colours are taken when the player first shows up in the take
@@ -2817,7 +3298,7 @@ function mocapGear(g,bones,old){
 function mocapWorld(){
   const w=new THREE.Group();w.name='Game_Objects';
   for(const o of scene.children){
-    if(!o.visible||o.isLight||o===rig||o===mapGltf.scene||o===menuG||o===kb.g||o===selfMirror||o===LB.g||o.userData.isGorilla||o.userData.mocapCam)continue;
+    if(!o.visible||o.isLight||o===rig||o===mapGltf.scene||o===menuG||o===kb.g||o===selfMirror||o===LB.g||o.userData.isGorilla||o.userData.mocapCam||o.userData.noMocap)continue;
     w.add(mocapCopy(o));
   }
   const inst=[],lines=[];w.traverse(o=>{if(o.isInstancedMesh)inst.push(o);else if(o.isLineSegments)lines.push(o)});
@@ -2968,13 +3449,14 @@ function cosBtnsFor(){ // non-owner accounts: one button per role they hold (mod
 const COS_BTNS_OWN=COS_BTNS.slice(0,-1).concat([{id:'back',x:40,y:420,w:136,h:44},{id:'stick',x:184,y:420,w:136,h:44},{id:'ostick',x:328,y:420,w:144,h:44},{id:'obadge',x:40,y:470,w:212,h:44},{id:'ccbadge',x:260,y:470,w:212,h:44}]); // owners own every exclusive cosmetic: stick, Owner stick, Owner badge and CC badge (second row)
 const modsBtns=()=>[...MOD_ROWS.slice(modPage*10,modPage*10+10).map((r,i)=>({id:'md_'+r[0],x:i%2?260:40,y:84+(i>>1)*60,w:212,h:48})),{id:'md_prev',x:40,y:388,w:212,h:44},{id:'md_next',x:260,y:388,w:212,h:44},{id:'md_reset',x:40,y:444,w:432,h:48},{id:'back',x:40,y:508,w:432,h:48}];
 const MOCAP_BTNS=[{id:'mc_rec',x:40,y:84,w:432,h:56},{id:'mc_exp',x:40,y:148,w:432,h:56},{id:'mc_clr',x:40,y:212,w:432,h:56},{id:'mc_map',x:40,y:276,w:432,h:56},{id:'mc_pl',x:40,y:340,w:432,h:56},{id:'back',x:40,y:408,w:432,h:44}];
+const MODE_BTNS=[{id:'gm_free',x:40,y:84,w:432,h:56},{id:'gm_tag',x:40,y:148,w:432,h:56},{id:'gm_freeze',x:40,y:212,w:432,h:56},{id:'back',x:40,y:288,w:432,h:44}]; // game mode picker (host, 3+ players)
 const NAMES_BASE=[{id:'nm_name',x:40,y:66,w:432,h:46},{id:'nm_code',x:40,y:118,w:432,h:46},{id:'nm_pub',x:40,y:170,w:432,h:46},{id:'nm_start',x:40,y:222,w:432,h:46}],NAMES_BACK={id:'back',x:40,y:488,w:432,h:44};
-const NAMES_IN=NAMES_BASE.concat([{id:'nm_email',x:40,y:342,w:432,h:40},{id:'nm_pass',x:40,y:388,w:432,h:40},{id:'nm_in',x:40,y:434,w:212,h:40},{id:'nm_up',x:260,y:434,w:212,h:40},{id:'nm_dc',x:40,y:480,w:212,h:40},{id:'nm_gg',x:260,y:480,w:212,h:40},{...NAMES_BACK,y:528}]),NAMES_OUT=NAMES_BASE.concat([{id:'nm_out',x:40,y:342,w:432,h:40},NAMES_BACK]);
+const NAMES_IN=NAMES_BASE.concat([{id:'nm_dc',x:40,y:350,w:212,h:48},{id:'nm_gg',x:260,y:350,w:212,h:48},{...NAMES_BACK,y:420}]),NAMES_OUT=NAMES_BASE.concat([{id:'nm_out',x:40,y:342,w:432,h:40},NAMES_BACK]);
 const namesBtns=()=>myUid?NAMES_OUT:NAMES_IN;
 const _shirtBtnCache=new WeakMap();
-const SHIRT_BTN={id:'shirt',x:33,y:84+Math.ceil(hatDefs.length/7)*66+2,w:218,h:36},MIC_BTN={id:'cmic',x:259,y:SHIRT_BTN.y,w:218,h:36}; // Shirt toggle: a normal wardrobe item, right under the hat thumbnails
-function withShirtBtn(a){let r=_shirtBtnCache.get(a);if(!r){r=[SHIRT_BTN,MIC_BTN].concat(a);_shirtBtnCache.set(a,r)}return r}
-let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn((OPEN_COSMETICS||hasRole('owner',myRoles,myRole))?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mods'?modsBtns():menuPage==='mocap'?MOCAP_BTNS:menuPage==='names'?namesBtns():mainBtns();
+const SHIRT_BTN={id:'shirt',x:33,y:84+Math.ceil(hatDefs.length/7)*66+2,w:140,h:36},MIC_BTN={id:'cmic',x:185,y:SHIRT_BTN.y,w:140,h:36},CANE_BTN={id:'cane',x:337,y:SHIRT_BTN.y,w:140,h:36}; // Shirt toggle: a normal wardrobe item, right under the hat thumbnails
+function withShirtBtn(a){let r=_shirtBtnCache.get(a);if(!r){r=[SHIRT_BTN,MIC_BTN,CANE_BTN].concat(a);_shirtBtnCache.set(a,r)}return r}
+let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn(hasRole('owner',myRoles,myRole)?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mods'?modsBtns():menuPage==='mocap'?MOCAP_BTNS:menuPage==='modes'?MODE_BTNS:menuPage==='names'?namesBtns():mainBtns();
 let menuHover=-1,menuDrawKey='',menuOpen=false,mPrevReq=false,mArm=false;const mPrevTrig=[false,false];
 function rr(x,y,w,h,r){menuCx.beginPath();menuCx.moveTo(x+r,y);menuCx.arcTo(x+w,y,x+w,y+h,r);menuCx.arcTo(x+w,y+h,x,y+h,r);menuCx.arcTo(x,y+h,x,y,r);menuCx.arcTo(x,y,x+w,y,r);menuCx.closePath()}
 // little pictures of each hat for the cosmetics page (drawn once per hat+color by a tiny separate renderer)
@@ -3001,12 +3483,14 @@ function hatThumb(hi,ci){
   return c;
 }
 function drawMenu(){
-  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel()+'|'+modKey();
+  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+cos.cane+caneState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel()+'|'+canFreeze();
   if(key===menuDrawKey)return;menuDrawKey=key;
   const x=menuCx;x.clearRect(0,0,MW,MH);
   x.fillStyle='rgba(0,0,0,.88)';rr(0,0,MW,MH,28);x.fill();
-  x.fillStyle='#fff';x.font='30px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';x.fillText(menuPage==='cos'?'COSMETICS':menuPage==='mocap'?'MOCAP':menuPage==='mods'?'MODS':menuPage==='names'?'NAMES AND CODES':'MENU',MW/2,43);
-  if(menuPage==='cos'){
+  x.fillStyle='#fff';x.font='30px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';x.fillText(menuPage==='cos'?'COSMETICS':menuPage==='mocap'?'MOCAP':menuPage==='modes'?'GAME MODE':menuPage==='names'?'NAMES AND CODES':'MENU',MW/2,43);
+  if(menuPage==='mods'){
+    menuBtns().forEach(b=>{x.fillStyle='#333';rr(b.x,b.y,b.w,b.h,10);x.fill();let txt='< Back',fg='#fff';const r=MOD_ROWS.find(q=>'md_'+q[0]===b.id);if(r){const on=r[3]();x.fillStyle=on?'#3ecf6a':'#444';rr(b.x,b.y,b.w,b.h,10);x.fill();fg=on?'#000':'#fff';txt=r[1]+': '+r[2]()}else if(b.id==='md_reset'){x.fillStyle='#b45309';rr(b.x,b.y,b.w,b.h,10);x.fill();txt='Reset mods'}else if(b.id==='md_prev')txt='< Page';else if(b.id==='md_next')txt='Next page >';x.fillStyle=fg;x.font='17px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';x.fillText(txt,b.x+b.w/2,b.y+b.h/2+6,b.w-12)});
+  }else if(menuPage==='cos'){
     const hb=menuBtns()[menuHover],hovHat=hb&&hb.id.startsWith('hat:')?+hb.id.slice(4):cos.hat;
     x.fillStyle='#ccc';x.font='18px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';
     x.fillText('Hat: '+hatDefs[hovHat][0],30,74);x.fillText('Hat color',30,290);x.fillText('Fur color',25,370);
@@ -3031,6 +3515,9 @@ function drawMenu(){
       }else if(k==='cmic'){ // wardrobe item, same look as Shirt
         sel=cos.cmic===1;x.fillStyle='#2e2e2e';rr(b.x,b.y,b.w,b.h,12);x.fill();
         x.fillStyle='#fff';x.font='15px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(cmicLabel()+': '+(sel?'ON':'OFF'),b.x+b.w/2,b.y+b.h/2+6,b.w-16);
+      }else if(k==='cane'){ // wardrobe item, same look as Shirt and Mic
+        sel=cos.cane===1;x.fillStyle='#2e2e2e';rr(b.x,b.y,b.w,b.h,12);x.fill();
+        x.fillStyle='#fff';x.font='15px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(caneLabel()+': '+(sel?'ON':'OFF'),b.x+b.w/2,b.y+b.h/2+6,b.w-16);
       }else if(k==='stick'||k==='ostick'||k==='obadge'||k==='ccbadge'){
         const on=k==='stick'?stickOn===1:k==='ostick'?stickOn===2:k==='ccbadge'?badgeOn===2:badgeOn===1;x.fillStyle=on?'#3ecf6a':'#d9534f';rr(b.x,b.y,b.w,b.h,12);x.fill();
         x.fillStyle=on?'#000':'#fff';x.font='13px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText((k==='shirt'?'Shirt: ':k==='stick'?'Stick: ':k==='ostick'?'Manager: ':k==='ccbadge'?'CC badge: ':'Owner badge: ')+(on?'ON':'OFF'),b.x+b.w/2,b.y+b.h/2+5,b.w-10);
@@ -3063,20 +3550,23 @@ function drawMenu(){
       x.fillStyle='#fff';x.font='19px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(txt,b.x+b.w/2,b.y+b.h/2+6,b.w-16);
     });
     x.fillStyle='#ffd54a';x.font='18px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(lobbyLabel(),MW/2,296,MW-40);
-    x.fillStyle='#ccc';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(sessAway?'Account opened on another device':myUid?('Signed in: '+(acctLabel||'account')):(vrAcct.msg||'Sign up for a chance at exclusive cosmetics'),MW/2,325,MW-30);
+    x.fillStyle='#ccc';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(sessAway?'Account opened on another device':myUid?('Signed in: '+(acctLabel||'account')):(vrAcct.msg||'Sign in with Discord or Google'),MW/2,325,MW-30);
     menuTex.needsUpdate=true;return;
   }
-  if(menuPage==='mods'){
+  if(menuPage==='modes'){
     x.textAlign='center';
     menuBtns().forEach((b,i)=>{
-      const r=MOD_ROWS.find(q=>'md_'+q[0]===b.id);let col='#555',fg='#fff',txt='< Back';
-      if(r){const on=r[3]();col=on?'#3ecf6a':'#444';fg=on?'#000':'#fff';txt=r[1]+': '+r[2]()}
-      else if(b.id==='md_reset'){col='#b45309';txt='Reset mods'}
-      else if(b.id==='md_prev')txt='< Page '+(modPage+1);else if(b.id==='md_next')txt='Next >';
-      x.fillStyle=col;rr(b.x,b.y,b.w,b.h,12);x.fill();
+      let col='#555',txt='< Back',fg='#fff',dim=false;
+      const mid=b.id==='gm_free'?'free':b.id==='gm_tag'?'tag':b.id==='gm_freeze'?'freeze':null;
+      if(mid){const cur=game.mode===mid;col=cur?'#3ecf6a':(isHost()?'#b45309':'#444');fg=cur?'#000':'#fff';txt=MODE_NAMES[mid]+(cur?' (ON)':'');dim=!cur&&(!isHost()||modeLeft()>0||(mid==='freeze'&&!canFreeze()))}
+      x.globalAlpha=dim?0.4:1;x.fillStyle=col;rr(b.x,b.y,b.w,b.h,12);x.fill();
       if(i===menuHover){x.strokeStyle='#fff';x.lineWidth=4;rr(b.x,b.y,b.w,b.h,12);x.stroke()}
-      x.fillStyle=fg;x.font='21px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(txt,b.x+b.w/2,b.y+b.h/2+7,b.w-16);
+      x.fillStyle=fg;x.font='21px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(txt,b.x+b.w/2,b.y+b.h/2+7,b.w-16);x.globalAlpha=1;
     });
+    x.fillStyle='#ffd54a';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';
+    x.fillText(isHost()?(modeLeft()?'Can change again in '+fmtT(modeLeft()):'Pick a game mode'):'Only the host can change it',MW/2,370,MW-40);
+    x.fillStyle='#aaa';x.font='14px "Press Start 2P", Pixelify, WebTag, sans-serif';
+    x.fillText('Freeze Tag needs 3+ players',MW/2,400,MW-20);
     menuTex.needsUpdate=true;return;
   }
   if(menuPage==='mocap'){
@@ -3104,11 +3594,11 @@ function drawMenu(){
     else if(b.id==='hear'){col=hearOn?'#3ecf6a':'#d9534f';fg=hearOn?'#000':'#fff';txt='Hear others: '+(hearOn?'ON':'OFF')}
     else if(b.id==='sfx'){col=sfxOn?'#3ecf6a':'#d9534f';fg=sfxOn?'#000':'#fff';txt='Sounds: '+(sfxOn?'ON':'OFF')}
     else if(b.id==='turn'){col=turnMode?'#3b82f6':'#666';txt='Turning: '+TURN_NAMES[turnMode]}
-    else if(b.id==='mode'){col=isHost()?'#b45309':'#444';txt='Game mode: '+(game.mode==='tag'?'TAG':'CASUAL')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)')}
+    else if(b.id==='mods'){col='#e11d48';txt='Mods  >'}
+    else if(b.id==='mode'){col=isHost()?'#b45309':'#444';txt='Game mode: '+modeName()+(isHost()&&canFreeze()?'  >':'')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)')}
     else if(b.id==='cam'){col='#8b5cf6';txt='Bring camera to me'}
     else if(b.id==='cos'){col='#db2777';txt='Cosmetics  >'}
     else if(b.id==='names'){col='#7c3aed';txt='Names and codes  >'}
-    else if(b.id==='mods'){col='#e11d48';txt='Mods  >'}
     else if(b.id==='mocap'){col=mocap.rec?'#d9534f':'#0ea5a4';txt=mocap.rec?'Mocap: REC '+mocapSecs()+'s  >':'Mocap  >'}
     else if(b.id==='chat'){col='#f59e0b';fg='#000';txt='Chat'}
     x.fillStyle=col;rr(b.x,b.y,b.w,b.h,12);x.fill();
@@ -3137,17 +3627,19 @@ function menuClick(id){
   else if(id==='hear')setHear(!hearOn);
   else if(id==='sfx'){setSfx(!sfxOn);if(sfxOn)sfxClick()}
   else if(id==='turn'){turnMode=(turnMode+1)%3;vrSnap=false;try{localStorage.setItem('monkeTurn',turnMode)}catch(e){}}
-  else if(id==='mode'){if(isHost())hostSetMode(game.mode==='tag'?'free':'tag')}
+  else if(id==='mods'){menuPage='mods';menuHover=-1;menuDrawKey=''}
+  else if(id.startsWith('md_')){if(id==='md_reset')modReset();else if(id==='md_prev'||id==='md_next')modAct(id.slice(3));else modAct(id.slice(3))}
+  else if(id==='mode'){if(isHost()){if(canFreeze()){menuPage='modes';menuHover=-1;menuDrawKey=''}else hostSetMode(game.mode==='free'?'tag':'free')}} // 3+ players: pick from a menu
+  else if(id==='gm_free'||id==='gm_tag'||id==='gm_freeze'){if(isHost()){const m=id==='gm_free'?'free':id==='gm_tag'?'tag':'freeze';hostSetMode(m);if(game.mode===m){menuPage='main';menuHover=-1;menuDrawKey=''}}}
   else if(id==='cam'){camBring();setMenu(false)}
   else if(id==='cos'){menuPage='cos';menuHover=-1;menuDrawKey=''}
   else if(id==='shirt'){cos.shirt=cos.shirt?0:1;wearHat()}
   else if(id==='cmic')toggleCMic();
+  else if(id==='cane')toggleCane();
   else if(id==='stick')setStickShow(stickOn===1?0:1);
   else if(id==='ostick')setStickShow(stickOn===2?0:2);
   else if(id==='obadge')setBadgeShow(badgeOn===1?0:1);
   else if(id==='ccbadge')setBadgeShow(badgeOn===2?0:2);
-  else if(id==='mods'){menuPage='mods';menuHover=-1;menuDrawKey=''}
-  else if(id.startsWith('md_')){if(id==='md_reset')modReset();else modAct(id.slice(3))}
   else if(id==='mocap'){if(isOwner()){menuPage='mocap';menuHover=-1;menuDrawKey=''}}
   else if(id==='chat'){if(!amBanned()){setMenu(false);kbOpen('chat')}}
   else if(id==='nm_start')startCodePress();
@@ -3378,13 +3870,14 @@ LB.tx=new THREE.CanvasTexture(LB.cv);LB.tx.colorSpace=THREE.SRGBColorSpace;
     MapCol.addTriangles(new Float32Array(arr));
   }
 }
-const lbIt=id=>game.mode==='tag'&&game.phase!=='wait'&&(game.tagged.has(id)||game.eliminated.has(id));
+const lbIt=id=>(game.mode==='tag'||game.mode==='freeze')&&game.phase!=='wait'&&(game.tagged.has(id)||game.eliminated.has(id));
+const lbFz=id=>game.mode==='freeze'&&game.phase!=='wait'&&game.frozen.has(id);
 const lbFur=v=>'#'+((typeof v==='number'&&v>=0?v:FUR_ORIG)&0xffffff).toString(16).padStart(6,'0');
 function lbRows(){
   // rows are listed in join order (the lobby's join number, 0 = first in), so you only show first if you really joined first
   const sq=v=>Number.isFinite(v)?v:9999;
-  const rows=[{id:null,name:myName(),fur:cos.fur,me:true,it:lbIt(myId()),talk:myTalking,seq:sq(net&&net.seq)},
-    ...[...remotes].slice(0,MAX_PLAYERS-1).map(([id,r])=>{const v=voiceCalls.get(id);return{id,name:r.name||'Monke',fur:r.g.fur,it:lbIt(id),talk:!!(v&&v.talking&&!mutedIds.has(id)),seq:sq(r.seq)}})];
+  const rows=[{id:null,name:myName(),fur:cos.fur,me:true,it:lbIt(myId()),fz:lbFz(myId()),talk:myTalking,seq:sq(net&&net.seq)},
+    ...[...remotes].slice(0,MAX_PLAYERS-1).map(([id,r])=>{const v=voiceCalls.get(id);return{id,name:r.name||'Monke',fur:r.g.fur,it:lbIt(id),fz:lbFz(id),talk:!!(v&&v.talking&&!mutedIds.has(id)),seq:sq(r.seq)}})];
   return rows.map((r,i)=>[r,i]).sort((a,b)=>a[0].seq-b[0].seq||a[1]-b[1]).map(x=>x[0]); // ties keep their old order
 }
 function lbSpeaker(x,cx,cy){ // speaker cone + two sound waves, drawn with canvas paths
@@ -3395,7 +3888,7 @@ function lbSpeaker(x,cx,cy){ // speaker cone + two sound waves, drawn with canva
 }
 function lbDraw(out){ // out = a spare canvas for the mocap export: same board, no mute column
   const rows=lbRows();
-  const sig=(amBanned()?'BAN':'ok')+(roomCode?'P':pubCode)+'|'+game.mode+'|'+LB.hover+'|'+rows.map(r=>r.name+':'+r.fur+':'+r.it+':'+(r.id&&mutedIds.has(r.id)?1:0)+':'+(r.talk?1:0)).join(',');
+  const sig=(amBanned()?'BAN':'ok')+(roomCode?'P':pubCode)+'|'+game.mode+'|'+LB.hover+'|'+rows.map(r=>r.name+':'+r.fur+':'+r.it+':'+(r.fz?1:0)+':'+(r.id&&mutedIds.has(r.id)?1:0)+':'+(r.talk?1:0)).join(',');
   if(!out){if(sig===LB.sig)return;LB.sig=sig}
   const x=out?out.getContext('2d'):LB.cx;x.clearRect(0,0,LB_W,LB_H);
   if(amBanned()){ // banned: red board with BANNED all over it, nothing else
@@ -3409,7 +3902,7 @@ function lbDraw(out){ // out = a spare canvas for the mocap export: same board, 
   x.fillStyle='#0d4f18';x.fillRect(0,0,LB_W,LB_H);
   x.fillStyle='#ffffff';x.font='22px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';
   x.fillText('ROOM ID: '+(roomCode?'PRIVATE':(pubCode||'...')),24,38,464);
-  x.fillText('GAME MODE: '+(game.mode==='tag'?'TAG':'CASUAL'),24,70,464);
+  x.fillText('GAME MODE: '+modeName(),24,70,464);
   x.fillStyle='#ffd54a';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';
   x.fillText('PLAYER',24,112);x.fillText('COLOR',236,112);x.textAlign='center';if(!out){x.fillText('MUTE',424,112);LB.btns=[]}
   rows.forEach((r,i)=>{
@@ -3419,7 +3912,8 @@ function lbDraw(out){ // out = a spare canvas for the mocap export: same board, 
     if(r.fur<0){const gr=x.createLinearGradient(236,0,278,0);['red','yellow','lime','cyan','blue','magenta'].forEach((c,j)=>gr.addColorStop(j/5,c));x.fillStyle=gr}else x.fillStyle=lbFur(r.fur);
     x.fillRect(236,y+5,40,30);
     if(r.talk)lbSpeaker(x,303,y+20); // little speaker icon while this player is talking
-    if(r.it){x.fillStyle='#ff6b5e';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';x.fillText('IT',334,y+27)}
+    if(r.it){x.fillStyle=game.mode==='freeze'?'#6ec6ff':'#ff6b5e';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';x.fillText('IT',334,y+27)}
+    else if(r.fz){x.fillStyle='#bfe9ff';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';x.fillText('ICE',322,y+26)}
     if(!r.me&&!out){ // no mute button on your own row
       const m=mutedIds.has(r.id),b={id:r.id,x:366,y:y+3,w:116,h:34};LB.btns.push(b);
       x.fillStyle=m?'#d9534f':'#d6dbc7';x.fillRect(b.x,b.y,b.w,b.h);
@@ -3680,31 +4174,34 @@ const title=document.createElement('div');title.id='pmtitle';pm.appendChild(titl
 const pages={},upds=[];
 const mk=n=>{const d=document.createElement('div');pages[n]=d;pm.appendChild(d);return d};
 const refresh=()=>upds.forEach(u=>u());
-const show=n=>{if(n==='mocap'&&!isOwner())n='main';Object.entries(pages).forEach(([k,d])=>d.style.display=k===n?'block':'none');title.textContent={main:'MENU',cos:'COSMETICS',names:'NAMES AND CODES',mocap:'MOCAP',chat:'CHAT',mods:'MODS'}[n];if(n==='chat')setTimeout(()=>chIn.focus(),0);if(n==='names'){const t=document.getElementById('tabNames');if(t)t.click()}refresh()};
+const show=n=>{if(n==='mocap'&&!isOwner())n='main';Object.entries(pages).forEach(([k,d])=>d.style.display=k===n?'block':'none');title.textContent={main:'MENU',cos:'COSMETICS',names:'NAMES AND CODES',mocap:'MOCAP',chat:'CHAT',modes:'GAME MODE',mods:'MODS'}[n];if(n==='chat')setTimeout(()=>chIn.focus(),0);if(n==='names'){const t=document.getElementById('tabNames');if(t)t.click()}refresh()};
 const btn=(pg,fn,upd)=>{const b=document.createElement('button');b.className='pmb';b.onclick=()=>{fn();refresh()};pg.appendChild(b);upds.push(()=>{const r=upd();b.textContent=r[0];b.style.background=r[1];b.style.color=r[2]||'#fff';b.style.opacity=r[3]?.45:1});return b};
 const onoff=(v,t,x)=>[t+': '+(v?'ON':'OFF')+(x||''),v?'#3ecf6a':'#d9534f',v?'#000':'#fff'];
 const resume=()=>renderer.domElement.requestPointerLock();
-const main=mk('main'),cp=mk('cos'),np=mk('names'),mp=mk('mocap'),chp=mk('chat'),mdp=mk('mods');
+const main=mk('main'),cp=mk('cos'),np=mk('names'),mp=mk('mocap'),chp=mk('chat'),mdp=mk('modes'),modsPage=mk('mods');
 const back=pg=>btn(pg,()=>show('main'),()=>['< Back','#555']);
 btn(main,()=>setMic(!micOn),()=>onoff(micOn,'Mic',micOn&&micOK===false?' (no mic)':''));
 btn(main,()=>setHear(!hearOn),()=>onoff(hearOn,'Hear others'));
 btn(main,()=>{setSfx(!sfxOn);if(sfxOn)sfxClick()},()=>onoff(sfxOn,'Sounds'));
-btn(main,()=>{if(isHost())hostSetMode(game.mode==='tag'?'free':'tag')},()=>['Game mode: '+(game.mode==='tag'?'TAG':'CASUAL')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)'),isHost()&&!modeLeft()?'#b45309':'#444']);
+btn(main,()=>{if(!isHost())return;if(canFreeze())show('modes');else hostSetMode(game.mode==='free'?'tag':'free')},()=>['Game mode: '+modeName()+(isHost()&&canFreeze()?'  >':'')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)'),isHost()&&!modeLeft()?'#b45309':'#444']);
 btn(main,()=>{camBring();resume()},()=>['Bring camera to me','#8b5cf6']);
 btn(main,()=>show('cos'),()=>['Cosmetics  >','#db2777']);
 btn(main,()=>show('names'),()=>['Names and codes  >','#7c3aed']);
 btn(main,()=>show('mods'),()=>['Mods  >','#e11d48']);
-MOD_ROWS.forEach(r=>btn(mdp,()=>modAct(r[0]),()=>[r[1]+': '+r[2](),r[3]()?'#3ecf6a':'#444',r[3]()?'#000':'#fff']));
-btn(mdp,modReset,()=>['Reset mods','#b45309']);back(mdp);
-{const h=document.createElement('small');h.textContent='Fly: Space up, Shift down. Mods only affect you.';mdp.appendChild(h)}
+MOD_ROWS.forEach(r=>btn(modsPage,()=>modAct(r[0]),()=>[r[1]+': '+r[2](),r[3]()?'#3ecf6a':'#444',r[3]()?'#000':'#fff']));
+btn(modsPage,modReset,()=>['Reset mods','#b45309']);back(modsPage);
+{const h=document.createElement('small');h.textContent='Fly: Space up, Shift down. Mods only affect you.';modsPage.appendChild(h)}
 {const mb=btn(main,()=>show('mocap'),()=>[mocap.rec?'Mocap: REC '+mocapSecs()+'s  >':'Mocap  >',mocap.rec?'#d9534f':'#0ea5a4']);upds.push(()=>{mb.style.display=isOwner()?'':'none'})} // Mocap: owner only
 if(window.__fs)btn(main,()=>window.__fs.toggle(),()=>[window.__fs.is()?'Exit fullscreen':'Fullscreen','#2a9df4']);
 btn(main,()=>show('chat'),()=>['\u{1F4AC} Chat  >','#f59e0b','#000',amBanned()]);
 gb.className='pmb';gb.style.background='#2a9df4';gb.style.color='#fff';main.appendChild(gb);
 btn(main,resume,()=>['Resume','#444']);
 const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat. Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
+back(mdp);
+[['free','CASUAL'],['tag','INFECTION'],['freeze','FREEZE TAG']].forEach(([m,nm])=>btn(mdp,()=>{if(isHost()){hostSetMode(m);if(game.mode===m)show('main')}},()=>{const cur=game.mode===m,dis=!cur&&(!isHost()||modeLeft()>0||(m==='freeze'&&!canFreeze()));return [nm+(cur?' (ON)':''),cur?'#3ecf6a':(isHost()?'#b45309':'#444'),cur?'#000':'#fff',dis]}));
+{const md=document.createElement('div');md.className='pmmsg';mdp.appendChild(md);upds.push(()=>{md.textContent=(isHost()?(modeLeft()?'Can change again in '+fmtT(modeLeft())+'. ':''):'Only the host can change the game mode. ')+'Freeze Tag needs 3+ players.'})}
 back(cp);cp.appendChild(cosEl);
-{const sb2=btn(cp,()=>setStickShow(stickOn===1?0:1),()=>onoff(stickOn===1,'Show stick'));const sb3=btn(cp,()=>setStickShow(stickOn===2?0:2),()=>onoff(stickOn===2,'Manager stick'));const sb4=btn(cp,()=>setBadgeShow(badgeOn===1?0:1),()=>onoff(badgeOn===1,'Owner badge'));const sb5=btn(cp,()=>setBadgeShow(badgeOn===2?0:2),()=>onoff(badgeOn===2,'CC badge'));upds.push(()=>{sb2.style.display=(OPEN_COSMETICS||hasRole('mod',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none';sb3.style.display=(OPEN_COSMETICS||hasRole('owner',myRoles,myRole)||hasRole('manager',myRoles,myRole))?'':'none';sb4.style.display=(OPEN_COSMETICS||hasRole('owner',myRoles,myRole))?'':'none';sb5.style.display=(OPEN_COSMETICS||hasRole('cc',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none'})} // 'Show stick' for mods + owners, 'Owner stick' and 'Owner badge' for owners only, 'CC badge' for content creators and owners (owners own every exclusive cosmetic)
+{const sb2=btn(cp,()=>setStickShow(stickOn===1?0:1),()=>onoff(stickOn===1,'Show stick'));const sb3=btn(cp,()=>setStickShow(stickOn===2?0:2),()=>onoff(stickOn===2,'Manager stick'));const sb4=btn(cp,()=>setBadgeShow(badgeOn===1?0:1),()=>onoff(badgeOn===1,'Owner badge'));const sb5=btn(cp,()=>setBadgeShow(badgeOn===2?0:2),()=>onoff(badgeOn===2,'CC badge'));upds.push(()=>{sb2.style.display=(hasRole('mod',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none';sb3.style.display=(hasRole('owner',myRoles,myRole)||hasRole('manager',myRoles,myRole))?'':'none';sb4.style.display=hasRole('owner',myRoles,myRole)?'':'none';sb5.style.display=(hasRole('cc',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none'})} // 'Show stick' for mods + owners, 'Owner stick' and 'Owner badge' for owners only, 'CC badge' for content creators and owners (owners own every exclusive cosmetic)
 back(np);np.appendChild(mpEl);
 {const sc=document.createElement('button');sc.className='pmb';sc.onclick=()=>{startCodePress();refresh()};upds.push(()=>{sc.textContent=startCodeLabel();sc.style.background=getStartCode()?'#b45309':'#444';sc.style.color='#fff'});
   const cs=np.querySelector('#codestat');if(cs)cs.after(sc);else np.appendChild(sc)} // start code button sits under the private code
@@ -3953,6 +4450,8 @@ renderer.setAnimationLoop(()=>{
   if(P.tag)P.tag.visible=P.third;
   updateTagVis();
   mirrorDistTick();
+  try{snowTick(t)}catch(e){reportErr('snow',e)}
+  try{snowballTick(dt)}catch(e){reportErr('snowball',e)}
   setSelfHead(!P.third);renderer.render(scene,cam);setSelfHead(false);
 });
 </script></body></html>
