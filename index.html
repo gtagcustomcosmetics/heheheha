@@ -1142,7 +1142,7 @@ function setBadge(g,type){ // type: 0 none, 1 owner badge, 2 CC badge
 applyHeadphoneOffset();
 
 // ---------- multiplayer: ONE public lobby, WebRTC peer-to-peer via PeerJS ----------
-const MAX_PLAYERS=10,PEEROPTS={host:'peerserver-fr27.onrender.com',port:443,path:'/peerjs',secure:true},BASE_ID='web_tag-server2'; // UNIQUE per repo: every copy of the game that uses the same BASE_ID shares the same servers
+const MAX_PLAYERS=10,PEEROPTS={host:'peerserver-fr27.onrender.com',port:443,path:'/peerjs',secure:true},BASE_ID='web_tag-server1'; // UNIQUE per repo: every copy of the game that uses the same BASE_ID shares the same servers
 let pubSlot=1,pubCode=''; // public lobbies: slot 1 is the original lobby, a full lobby sends you to the next slot; every public lobby has its own random 4-character code
 const PUB_SLOTS=30,genCode=()=>{const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let c='';for(let i=0;i<4;i++)c+=a[Math.floor(Math.random()*a.length)];return c};
 let HOST_ID=BASE_ID,roomCode=''; // HOST_ID = the lobby name; roomCode = private code you entered ('' = public lobby)
